@@ -141,9 +141,7 @@ fn run(cmd: &str, o: &Options) -> CliResult {
         "gen-positions" => {
             selfplay::generate_positions(&data("positions.txt")?).map_err(|e| e.to_string())
         }
-        "score-games" => {
-            selfplay::score_games(&data("scored.bin")?).map_err(|e| e.to_string())
-        }
+        "score-games" => selfplay::score_games(&data("scored.bin")?).map_err(|e| e.to_string()),
         "convert" => {
             train::convert(&o.text("data", "positions.txt"), &o.text("out", "positions.bin"))
         }

@@ -429,7 +429,8 @@ pub fn score_games(o: &DataOptions) -> std::io::Result<()> {
                     let Some(Ok(line)) = input.lock().unwrap().next() else { break };
                     let mut parts = line.split('|');
                     let (Some(fen), Some(result)) = (parts.next(), parts.next()) else { continue };
-                    let (Ok(board), Ok(result)) = (Board::from_fen(fen), result.trim().parse::<f32>())
+                    let (Ok(board), Ok(result)) =
+                        (Board::from_fen(fen), result.trim().parse::<f32>())
                     else {
                         continue;
                     };
