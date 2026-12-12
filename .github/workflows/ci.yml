@@ -16,3 +16,27 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - run: rustup target add wasm32-unknown-unknown && ./wasm/build.sh
+
+  # Quick checks that the engine itself still works, on every push and pull request.
+  engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup toolchain install 1.95.0 --profile minimal && rustup default 1.95.0
+      - run: cargo build --release
+      - name: Move generation is exact (perft)
+        run: |
+          s=target/release/stardust
+          $s perft 5 | grep -q '^4865609 nodes'
+          $s perft 4 "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1" | grep -q '^4085603 nodes'
+      - name: Speaks UCI and plays on a clock
+        run: |
+          (printf 'uci\nisready\nucinewgame\nposition startpos moves e2e4 e7e5\ngo wtime 2000 btime 2000 winc 20 binc 20\n'; sleep 3; echo quit) \
+            | target/release/stardust | tee uci.log | grep -E '^(id name Stardust|uciok|readyok|bestmove)'
+          grep -q '^bestmove [a-h][1-8][a-h][1-8]' uci.log
+      - name: Search benchmark runs
+        run: target/release/stardust bench | tail -1
+      - name: Training scripts and notebooks parse
+        run: |
+          python3 -m py_compile kaggle/*.py
+          for f in kaggle/*.ipynb; do python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$f"; done
