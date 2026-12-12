@@ -1,13 +1,16 @@
-"""Trains Stardust's search-worthiness model from `stardust gen-worth` data.
+"""Trains Stardust's search-worthiness network from `stardust gen-worth` data.
 
 Each position was searched deliberately deep. It is *worthy* when the deep
 score beats the static score by at least --margin centipawns: something is
 hidden there (a sacrifice, a defence) that pruning on the static score would
-miss. The model is a small head on the evaluation network's accumulator, which
-stays frozen, so it reads the position the way the evaluator does.
+miss. It is *dead* when the model is so sure nothing is hidden that the search
+may go shallower; that threshold is strict (--dead-margin, --dead-miss).
 
-The threshold is set strictly: the model calls a position worthy whenever it is
-at all likely, so it catches --recall of the worthy positions in held-out data.
+The network (file version 3) is about half the evaluator's size: its own input
+layer of --width neurons per side, then --layers hidden layers and one output.
+The input layer starts as a copy of the evaluator's --width most important
+neurons (by output weight) and is fine-tuned at a lower rate, so the model
+starts from what the evaluator knows and needs far fewer labels.
 
     python3 kaggle/train_worth.py --data worth-1.bin,worth-2.bin --net nets/stardust.nnue --out stardust.worth
 """
@@ -15,9 +18,9 @@ import argparse, os, struct, sys, time
 import numpy as np, torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from train_gpu import RECORD, Net, decode, load_network  # noqa: E402
+from train_gpu import RECORD, Net, decode, load_network, save  # noqa: E402
 
-MAGIC = b"SDWORTH2"
+MAGIC = b"SDWORTH3"
 
 
 def main():
@@ -26,7 +29,8 @@ def main():
     ap.add_argument("--net", default="nets/stardust.nnue")
     ap.add_argument("--out", default="stardust.worth")
     ap.add_argument("--margin", type=int, default=100)
-    ap.add_argument("--hidden", type=int, default=8, help="neurons in the head")
+    ap.add_argument("--width", type=int, default=512, help="input-layer neurons per side")
+    ap.add_argument("--layers", default="32,32", help="hidden layer sizes after the input layer")
     ap.add_argument("--recall", type=float, default=0.9)
     ap.add_argument("--dead-margin", type=int, default=50,
                     help="a position is not dead if the deep search moves the static score this much")
@@ -50,12 +54,23 @@ def main():
 
     data = open(args.net, "rb").read()
     h, kings = struct.unpack("<I", data[8:12])[0], list(data[12:44])
-    net = Net(h, kings).to(dev)
-    load_network(net, args.net)
-    net.requires_grad_(False)
+    big = Net(h, kings)
+    load_network(big, args.net)
+    # The evaluator's most important neurons, by the size of their output weights.
+    width = min(args.width, h)
+    weight = big.ow.detach().abs().sum((0, 1))
+    keep = (weight[:h] + weight[h:]).argsort(descending=True)[:width].sort().values
+    net = Net(width, kings)
+    with torch.no_grad():
+        net.ft.copy_(big.ft[:, keep])
+        net.factor.copy_(big.factor[:, keep])
+        net.fb.copy_(big.fb[keep])
+    net = net.to(dev)
+    del big
+    kings_t = torch.tensor(kings, device=dev)
 
     def features(r):
-        own_b, opp_b, own, opp, _, _, _ = decode(r.to(dev), torch.tensor(kings, device=dev), net.rows)
+        own_b, opp_b, own, opp, _, _, _ = decode(r.to(dev), kings_t, net.rows)
         def side(ib, i):
             b = torch.nn.functional.embedding_bag(ib, net.ft, mode="sum", padding_idx=net.rows)
             s = torch.nn.functional.embedding_bag(i, net.factor, mode="sum", padding_idx=len(net.factor) - 1)
@@ -66,25 +81,38 @@ def main():
     n = len(rec)
     perm = torch.randperm(n, generator=torch.Generator().manual_seed(1))
     held, train = perm[: max(n // 20, 1)], perm[max(n // 20, 1):]
-    k = args.hidden
-    w1 = torch.nn.Parameter(torch.randn(k, 2 * h, device=dev) * 0.01)
-    b1 = torch.nn.Parameter(torch.zeros(k, device=dev))
-    w2 = torch.nn.Parameter(torch.randn(k, device=dev) * 0.1)
-    b2 = torch.nn.Parameter(torch.zeros(1, device=dev))
-    params = [w1, b1, w2, b2]
-    opt = torch.optim.Adam(params, lr=0.001)
+    sizes = [2 * width] + [int(x) for x in args.layers.split(",") if x] + [1]
+    assert len(sizes) == 4, "--layers takes two sizes, such as 32,32"
+    head = []
+    for a_, b_ in zip(sizes, sizes[1:]):
+        w = torch.nn.Parameter(torch.randn(b_, a_, device=dev) * (2 / a_) ** 0.5)
+        head += [w, torch.nn.Parameter(torch.zeros(b_, device=dev))]
+    opt = torch.optim.Adam([
+        {"params": head, "lr": 0.001},
+        {"params": [net.ft, net.factor, net.fb], "lr": 0.0001},  # fine-tune, do not undo
+    ])
     pos = label[train].mean().clamp(0.01, 0.99)
-    weight = (1 - pos) / pos  # balance the classes
+    balance = (1 - pos) / pos  # balance the classes
 
     def logits(idx):
         x = features(rec[idx])
-        return ((x @ w1.t() + b1).clamp(min=0) @ w2) + b2
+        for i in range(0, len(head), 2):
+            x = x @ head[i].t() + head[i + 1]
+            if i + 2 < len(head):
+                x = x.clamp(min=0)
+        return x.squeeze(1)
 
     def held_out():
         with torch.no_grad():
             out = torch.cat([logits(held[i : i + args.batch]) for i in range(0, len(held), args.batch)])
         return torch.sigmoid(out).cpu(), label[held]
 
+    def held_loss():
+        p, y = held_out()
+        return torch.nn.functional.binary_cross_entropy(p.clamp(1e-6, 1 - 1e-6), y,
+                                                        weight=1 + (balance - 1) * y).item()
+
+    best, best_state = float("inf"), None
     start = time.time()
     for epoch in range(1, args.epochs + 1):
         order = train[torch.randperm(len(train))]
@@ -92,17 +120,24 @@ def main():
             idx = order[i : i + args.batch]
             y = label[idx].to(dev)
             loss = torch.nn.functional.binary_cross_entropy_with_logits(
-                logits(idx), y, pos_weight=weight.to(dev))
+                logits(idx), y, pos_weight=balance.to(dev))
             opt.zero_grad()
             loss.backward()
             opt.step()
-        if epoch % 5 == 0 or epoch == args.epochs:
-            p, y = held_out()
-            t = p[y == 1].quantile(1 - args.recall).item() if (y == 1).any() else 0.5
-            flagged = (p >= t).float().mean().item()
-            caught = (p[y == 1] >= t).float().mean().item()
-            print(f"epoch {epoch}: threshold {t:.3f} flags {flagged * 100:.0f}% of positions, "
-                  f"catches {caught * 100:.0f}% of worthy ones ({time.time() - start:.0f} s)", flush=True)
+            net.zero_padding()
+        loss = held_loss()
+        # Few labels for this many weights: keep the best epoch, not the last.
+        if loss < best:
+            best = loss
+            best_state = [t.detach().clone() for t in head + [net.ft, net.factor, net.fb]]
+        p, y = held_out()
+        t = p[y == 1].quantile(1 - args.recall).item() if (y == 1).any() else 0.5
+        print(f"epoch {epoch}: held-out loss {loss:.4f}{' (best)' if loss == best else ''}, threshold {t:.3f} "
+              f"flags {(p >= t).float().mean().item() * 100:.0f}% of positions ({time.time() - start:.0f} s)",
+              flush=True)
+    with torch.no_grad():
+        for t, b_ in zip(head + [net.ft, net.factor, net.fb], best_state):
+            t.copy_(b_)
 
     p, y = held_out()
     threshold = p[y == 1].quantile(1 - args.recall).item() if (y == 1).any() else 0.5
@@ -114,8 +149,13 @@ def main():
     cut = (p < dead).float().mean().item()
     print(f"dead below {dead:.4f}: {cut * 100:.0f}% of positions searched shallower, "
           f"{(p[live] < dead).float().mean().item() * 100:.1f}% of score-moving ones wrongly among them", flush=True)
-    out = bytearray(MAGIC) + struct.pack("<IIff", h, k, threshold, dead)
-    for t in params:
+    tmp = args.out + ".ft"
+    save(net, tmp)  # the input layer as an SDNNUE03 file; its output layer is unused
+    ft = open(tmp, "rb").read()
+    os.remove(tmp)
+    out = bytearray(MAGIC) + struct.pack("<I", len(ft)) + ft
+    out += struct.pack("<IIff", sizes[1], sizes[2], threshold, dead)
+    for t in head:
         out += t.detach().float().cpu().numpy().astype("<f4").tobytes()
     open(args.out, "wb").write(out)
     print(f"wrote {args.out}: worthy from {threshold:.3f}, dead below {dead:.4f}", flush=True)

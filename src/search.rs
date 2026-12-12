@@ -114,6 +114,11 @@ pub struct Searcher {
     /// Boards on the current line, and which of them have an accumulator.
     line: Vec<Board>,
     ready: Vec<bool>,
+    /// The search-worthiness network's own accumulators (version 3 models),
+    /// kept up to date lazily like the evaluator's.
+    worth_acc: Vec<Accumulator>,
+    worth_ready: Vec<bool>,
+    worth_refresh: RefreshCache,
     keys: Vec<u64>,
     pv: Vec<Vec<Move>>,
     limits: Limits,
@@ -185,6 +190,9 @@ impl Searcher {
             refresh: RefreshCache::default(),
             line: vec![Board::startpos(); MAX_PLY + 2],
             ready: vec![false; MAX_PLY + 2],
+            worth_acc: vec![Accumulator::default(); MAX_PLY + 2],
+            worth_ready: vec![false; MAX_PLY + 2],
+            worth_refresh: RefreshCache::default(),
             keys: Vec::new(),
             pv: vec![Vec::new(); MAX_PLY + 2],
             limits: Limits::default(),
@@ -304,6 +312,12 @@ impl Searcher {
             self.refresh = RefreshCache::default();
             self.line[0] = *board;
             self.ready[0] = true;
+        }
+        if let Some(own) = self.worth.as_ref().and_then(|w| w.own.as_ref()) {
+            self.worth_acc[0] = own.ft.refresh(board);
+            self.worth_refresh = RefreshCache::default();
+            self.line[0] = *board;
+            self.worth_ready[0] = true;
         }
 
         let mut report = Report::default();
@@ -459,6 +473,16 @@ impl Searcher {
     fn verdict(&mut self, board: &Board, ply: usize) -> crate::worth::Verdict {
         use crate::worth::Verdict;
         let Some(w) = self.worth.clone() else { return Verdict::Unsure };
+        if let Some(own) = &w.own {
+            let known = (0..=ply).rev().find(|&p| self.worth_ready[p]).expect("the root is ready");
+            for p in known + 1..=ply {
+                let (prev, next) = self.worth_acc.split_at_mut(p);
+                let (old, new) = (&self.line[p - 1], &self.line[p]);
+                own.ft.update(&prev[p - 1], old, new, &mut next[0], &mut self.worth_refresh);
+                self.worth_ready[p] = true;
+            }
+            return w.verdict(&self.worth_acc[ply], board);
+        }
         let Evaluator::Nnue(net) = &self.evaluator else { return Verdict::Unsure };
         if net.hidden != w.hidden {
             return Verdict::Unsure;
@@ -472,6 +496,7 @@ impl Searcher {
         self.keys.push(new.hash);
         self.line[ply + 1] = *new;
         self.ready[ply + 1] = false;
+        self.worth_ready[ply + 1] = false;
     }
 
     /// Where this position's entries sit in the correction tables: its pawn

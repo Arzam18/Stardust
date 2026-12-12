@@ -12,11 +12,21 @@
 //! nodes and the extra depth come from. The dead threshold is set strictly, so
 //! almost no position with a hidden resource falls under it.
 //!
-//! File: magic, u32 H (network width), u32 K (hidden), f32 threshold, (version
-//! 2 only) f32 dead threshold, then f32 w1 [K][2H], b1 [K], w2 [K], b2. Inputs are the squared clipped accumulator
-//! values, side to move first, as the network's own output layer sees them.
+//! Two shapes. Version 3 (the default) is a network of its own, about half the
+//! evaluator's size: its own input layer (768 inputs per king bucket → 512 per
+//! side, updated incrementally like the evaluator's), then 1024 → 32 → 32 → 1.
+//! Its input layer starts as a copy of the evaluator's most important neurons
+//! and is fine-tuned, so it learns its own patterns without needing millions
+//! of labels. Versions 1 and 2 are a tiny head on the evaluator's accumulator.
+//!
+//! File v3: magic, u32 n, n bytes of an `SDNNUE03` input layer (its output
+//! layer is unused), u32 L1, u32 L2, f32 threshold, f32 dead threshold, then
+//! f32 w1 [L1][2H], b1 [L1], w2 [L2][L1], b2 [L2], w3 [L2], b3.
+//! File v1/v2: magic, u32 H (network width), u32 K (hidden), f32 threshold,
+//! (v2) f32 dead threshold, then f32 w1 [K][2H], b1 [K], w2 [K], b2.
+//! Inputs are squared clipped accumulator values, side to move first.
 use crate::board::Board;
-use crate::nnue::{Accumulator, QA};
+use crate::nnue::{Accumulator, Network, QA};
 use crate::search::{Limits, Searcher};
 use crate::selfplay::random_opening;
 use crate::train::{record, RECORD};
@@ -24,8 +34,26 @@ use crate::types::*;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
-pub const MAGIC: &[u8; 8] = b"SDWORTH2";
+pub const MAGIC: &[u8; 8] = b"SDWORTH3";
+const MAGIC_V2: &[u8; 8] = b"SDWORTH2";
 const MAGIC_V1: &[u8; 8] = b"SDWORTH1";
+const MAX_LAYER: usize = 64;
+
+/// The version 3 network: its own input layer and two hidden layers.
+#[derive(Clone, Debug)]
+pub struct Own {
+    pub ft: Network,
+    l1: usize,
+    l2: usize,
+    /// In memory [2H][L1], so each active input adds one row.
+    w1: Vec<f32>,
+    b1: Vec<f32>,
+    /// In memory [L1][L2].
+    w2: Vec<f32>,
+    b2: Vec<f32>,
+    w3: Vec<f32>,
+    b3: f32,
+}
 
 /// What the model says about a position.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,6 +73,8 @@ pub struct Worth {
     pub threshold: f32,
     /// A position is dead below this (negative: never).
     pub dead: f32,
+    /// Version 3: a network of its own. Versions 1 and 2 use the fields below.
+    pub own: Option<Own>,
     /// In memory [2H][K], so each active input adds one row.
     w1: Vec<f32>,
     b1: Vec<f32>,
@@ -54,7 +84,10 @@ pub struct Worth {
 
 impl Worth {
     pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
-        let (body, v2) = match data.strip_prefix(MAGIC.as_slice()) {
+        if let Some(body) = data.strip_prefix(MAGIC.as_slice()) {
+            return Self::own_from_bytes(body);
+        }
+        let (body, v2) = match data.strip_prefix(MAGIC_V2.as_slice()) {
             Some(b) => (b, true),
             None => {
                 (data.strip_prefix(MAGIC_V1.as_slice()).ok_or("not a Stardust worth model")?, false)
@@ -88,6 +121,7 @@ impl Worth {
             k,
             threshold,
             dead,
+            own: None,
             w1,
             b1: rest[..k].to_vec(),
             w2: rest[k..2 * k].to_vec(),
@@ -95,12 +129,73 @@ impl Worth {
         })
     }
 
+    fn own_from_bytes(body: &[u8]) -> Result<Self, String> {
+        let short = || "worth model too short".to_string();
+        let u = |i: usize| -> Result<usize, String> {
+            Ok(u32::from_le_bytes(body.get(i..i + 4).ok_or_else(short)?.try_into().unwrap())
+                as usize)
+        };
+        let n = u(0)?;
+        let ft = Network::from_bytes(body.get(4..4 + n).ok_or_else(short)?)?;
+        let at = 4 + n;
+        let (l1, l2) = (u(at)?, u(at + 4)?);
+        let g = |i: usize| f32::from_le_bytes(body[i..i + 4].try_into().unwrap());
+        let rest = body.get(at + 8..).ok_or_else(short)?;
+        if rest.len() < 8 {
+            return Err(short());
+        }
+        let (threshold, dead) = (g(at + 8), g(at + 12));
+        let f: Vec<f32> =
+            rest[8..].chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+        let inputs = 2 * ft.hidden;
+        let size = l1 * inputs + l1 + l2 * l1 + l2 + l2 + 1;
+        if l1 == 0 || l2 == 0 || l1 > MAX_LAYER || l2 > MAX_LAYER || f.len() != size {
+            return Err("worth model has the wrong size".into());
+        }
+        let mut w1 = vec![0.0; inputs * l1];
+        for j in 0..l1 {
+            for i in 0..inputs {
+                w1[i * l1 + j] = f[j * inputs + i];
+            }
+        }
+        let mut at = l1 * inputs;
+        let b1 = f[at..at + l1].to_vec();
+        at += l1;
+        let mut w2 = vec![0.0; l1 * l2];
+        for j in 0..l2 {
+            for i in 0..l1 {
+                w2[i * l2 + j] = f[at + j * l1 + i];
+            }
+        }
+        at += l2 * l1;
+        let b2 = f[at..at + l2].to_vec();
+        at += l2;
+        let w3 = f[at..at + l2].to_vec();
+        let b3 = f[at + l2];
+        Ok(Worth {
+            hidden: ft.hidden,
+            k: 0,
+            threshold,
+            dead,
+            own: Some(Own { ft, l1, l2, w1, b1, w2, b2, w3, b3 }),
+            w1: Vec::new(),
+            b1: Vec::new(),
+            w2: Vec::new(),
+            b2: 0.0,
+        })
+    }
+
     pub fn load(path: &str) -> Result<Self, String> {
         Self::from_bytes(&std::fs::read(path).map_err(|e| format!("{path}: {e}"))?)
     }
 
-    /// Probability that a deep search finds much more here than the static score.
+    /// Probability that a deep search finds much more here than the static
+    /// score. `acc` is the model's own accumulator for version 3, the
+    /// evaluator's for versions 1 and 2.
     pub fn probability(&self, acc: &Accumulator, board: &Board) -> f32 {
+        if let Some(own) = &self.own {
+            return own.probability(acc, board);
+        }
         let (h, k) = (self.hidden, self.k);
         let mut a = [0f32; 64];
         a[..k].copy_from_slice(&self.b1);
@@ -119,8 +214,8 @@ impl Worth {
         1.0 / (1.0 + (-out).exp())
     }
 
-    pub fn verdict(&self, acc: &Accumulator, board: &Board) -> Verdict {
-        let p = self.probability(acc, board);
+    /// The verdict from a probability.
+    pub fn judge(&self, p: f32) -> Verdict {
         if p >= self.threshold {
             Verdict::Worthy
         } else if p < self.dead {
@@ -128,6 +223,42 @@ impl Worth {
         } else {
             Verdict::Unsure
         }
+    }
+
+    pub fn verdict(&self, acc: &Accumulator, board: &Board) -> Verdict {
+        self.judge(self.probability(acc, board))
+    }
+}
+
+impl Own {
+    fn probability(&self, acc: &Accumulator, board: &Board) -> f32 {
+        let (h, l1, l2) = (self.ft.hidden, self.l1, self.l2);
+        let mut a = [0f32; MAX_LAYER];
+        a[..l1].copy_from_slice(&self.b1);
+        for (side, view) in [board.stm, !board.stm].into_iter().enumerate() {
+            for (i, &v) in acc.0[view.idx() * h..][..h].iter().enumerate() {
+                if v > 0 {
+                    let x = v.min(QA as i16) as f32 / QA as f32;
+                    let x = x * x;
+                    let row = &self.w1[(side * h + i) * l1..][..l1];
+                    for (s, w) in a[..l1].iter_mut().zip(row) {
+                        *s += x * w;
+                    }
+                }
+            }
+        }
+        let mut b = [0f32; MAX_LAYER];
+        b[..l2].copy_from_slice(&self.b2);
+        for (i, &x) in a[..l1].iter().enumerate() {
+            let x = x.max(0.0);
+            if x > 0.0 {
+                for (s, w) in b[..l2].iter_mut().zip(&self.w2[i * l2..][..l2]) {
+                    *s += x * w;
+                }
+            }
+        }
+        let out = b[..l2].iter().zip(&self.w3).map(|(x, w)| x.max(0.0) * w).sum::<f32>() + self.b3;
+        1.0 / (1.0 + (-out).exp())
     }
 }
 

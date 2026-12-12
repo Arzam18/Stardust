@@ -25,6 +25,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   convert             text positions to binary: --data (- for standard input) --out
   gen-decisions       controller data: as above, plus --rate
   gen-ranks           ranker labels from deeper searches: as gen-decisions
+  worth-eval          search-worthiness probability of --fen with --worth
   gen-worth           search-worthiness labels: --out --count --depth --seed --threads --net
   train-nnue          --data --out --hidden --epochs --threads --kings flat|buckets
   nnue-loss           loss of --net on the first --count positions of --data (.bin)
@@ -159,6 +160,19 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             o.evaluator("net")?,
         )
         .map_err(|e| e.to_string()),
+        "worth-eval" => {
+            let w = stardust::worth::Worth::load(&o.text("worth", "stardust.worth"))?;
+            let board = stardust::board::Board::from_fen(
+                &o.text("fen", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"),
+            )?;
+            let acc = match &w.own {
+                Some(own) => own.ft.refresh(&board),
+                None => o.evaluator("net")?.network().ok_or("needs an NNUE")?.refresh(&board),
+            };
+            let p = w.probability(&acc, &board);
+            println!("{p:.6} {:?}", w.judge(p));
+            Ok(())
+        }
         "gen-ranks" => {
             let rate = o.get("rate", 16usize)?.max(1);
             selfplay::generate_decisions(&data("ranks.bin")?, rate, true).map_err(|e| e.to_string())
