@@ -263,14 +263,18 @@ impl Own {
 }
 
 /// Labelled positions for the model, in the network's binary format: the deep
-/// score goes in the score field and the static score in bytes 29 and 30 (both
-/// for the side to move, centipawns), so the trainer reads them with the same
-/// decoder. Positions come from fast self-play games; each is searched to
+/// score goes in the score field, and the score of a short search of `shallow`
+/// plies in bytes 29 and 30 (both for the side to move, centipawns), with
+/// `shallow` in byte 31, so the trainer reads them with the same decoder. A
+/// position is worth searching when the deep search finds what the short one
+/// cannot: ordinary tactics the short search already sees do not count. (Byte
+/// 31 is 0 in older files, which held the static score instead.) Positions come from fast self-play games; each is searched to
 /// `depth` from an empty table, one position per thread at a time.
 pub fn generate(
     out: &str,
     positions: usize,
     depth: i32,
+    shallow: i32,
     seed: u64,
     threads: usize,
     evaluator: crate::eval::Evaluator,
@@ -307,14 +311,18 @@ pub fn generate(
                                 continue;
                             }
                             probe.clear();
+                            let limits = Limits { depth: Some(shallow), ..Default::default() };
+                            let short = probe.search(&board, &[], limits, |_| {}).score;
+                            probe.clear();
                             let limits = Limits { depth: Some(depth), ..Default::default() };
                             let deep = probe.search(&board, &[], limits, |_| {}).score;
                             let white = |s: i32| if board.stm == Color::White { s } else { -s };
                             if let Some(mut rec) =
                                 record(&board, white(deep.clamp(-3000, 3000)), 0.5)
                             {
-                                let s = (stat.clamp(-3000, 3000) as i16).to_le_bytes();
+                                let s = (short.clamp(-3000, 3000) as i16).to_le_bytes();
                                 rec[29..31].copy_from_slice(&s);
+                                rec[31] = shallow as u8;
                                 debug_assert_eq!(rec.len(), RECORD);
                                 file.lock().unwrap().write_all(&rec).ok();
                                 let n = done.fetch_add(1, Relaxed) + 1;

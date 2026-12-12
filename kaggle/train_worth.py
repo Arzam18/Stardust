@@ -1,9 +1,9 @@
 """Trains Stardust's search-worthiness network from `stardust gen-worth` data.
 
-Each position was searched deliberately deep. It is *worthy* when the deep
-score beats the static score by at least --margin centipawns: something is
-hidden there (a sacrifice, a defence) that pruning on the static score would
-miss. It is *dead* when the model is so sure nothing is hidden that the search
+Each position was searched deliberately deep (depth 16) and briefly (depth 6).
+It is *worthy* when the deep score beats the short search's by at least
+--margin centipawns: something is hidden there (a sacrifice, a defence) that
+the short searches pruning relies on cannot see. It is *dead* when the model is so sure nothing is hidden that the search
 may go shallower; that threshold is strict (--dead-margin, --dead-miss).
 
 The network (file version 3) is about half the evaluator's size: its own input
@@ -43,6 +43,14 @@ def main():
 
     raw = np.concatenate([np.fromfile(p, dtype=np.uint8) for p in args.data.split(",")])
     rec = torch.from_numpy(raw[: len(raw) - len(raw) % RECORD].reshape(-1, RECORD).copy())
+    # Byte 31 is the depth of the short search whose score is in bytes 29-30; 0 in
+    # older files, where they hold the static score. Short-search labels are the
+    # right ones (only what a short search misses counts), so when there are any,
+    # only they are used.
+    short = rec[:, 31] > 0
+    if short.any():
+        print(f"{int((~short).sum()):,} older static-score labels left out", flush=True)
+        rec = rec[short]
     deep = (rec[:, 26].int() | rec[:, 27].int() << 8).short().float()
     stat = (rec[:, 29].int() | rec[:, 30].int() << 8).short().float()
     label = (deep - stat >= args.margin).float()

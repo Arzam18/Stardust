@@ -298,6 +298,69 @@ pub struct VersusOptions {
     pub seed: u64,
     pub elo0: f64,
     pub elo1: f64,
+    /// Appends every finished game here as PGN, with each engine's score.
+    pub pgn: Option<String>,
+}
+
+fn spec_name(s: &Spec) -> String {
+    let file = s.path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+    let shown: Vec<String> = s
+        .options
+        .iter()
+        .filter(|(k, _)| !k.ends_with("File") && k != "Hash")
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect();
+    if shown.is_empty() {
+        file
+    } else {
+        format!("{file} ({})", shown.join(", "))
+    }
+}
+
+/// One game as PGN. `scores` are White's view, in centipawns.
+fn pgn(
+    names: [&str; 2],
+    start: &Board,
+    moves: &[(Move, Option<Score>)],
+    white: f32,
+    reason: &str,
+    limit: Limit,
+) -> String {
+    let result = match white {
+        w if w > 0.75 => "1-0",
+        w if w < 0.25 => "0-1",
+        _ => "1/2-1/2",
+    };
+    let tc = match limit {
+        Limit::Clock(base, inc) => format!("{}+{}", base as f64 / 1000.0, inc as f64 / 1000.0),
+        Limit::Time(ms) => format!("{}/move", ms as f64 / 1000.0),
+        Limit::Nodes(n) => format!("{n} nodes"),
+    };
+    let mut out = format!(
+        "[Event \"Stardust versus\"]\n[White \"{}\"]\n[Black \"{}\"]\n[Result \"{result}\"]\n\
+         [TimeControl \"{tc}\"]\n[Termination \"{reason}\"]\n[SetUp \"1\"]\n[FEN \"{}\"]\n\n",
+        names[0],
+        names[1],
+        start.fen()
+    );
+    let mut board = *start;
+    for (i, &(m, score)) in moves.iter().enumerate() {
+        if board.stm == Color::White {
+            out += &format!("{}. ", board.fullmove);
+        } else if i == 0 {
+            out += &format!("{}... ", board.fullmove);
+        }
+        out += &game::san(&board, m);
+        if let Some(s) = score {
+            out += &match s {
+                Score::Cp(c) => format!(" {{{:+.2}}}", c as f64 / 100.0),
+                Score::Mate(n) => format!(" {{#{n}}}"),
+            };
+        }
+        out.push(' ');
+        board.make_move(m);
+    }
+    out + result + "\n\n"
 }
 
 /// Paired games between two programs until SPRT decides or pairs run out.
@@ -323,8 +386,31 @@ pub fn versus(a: &Spec, b: &Spec, o: &VersusOptions) -> Result<Tally, String> {
                             pb.new_game()?;
                             let players =
                                 if a_white { [&mut pa, &mut pb] } else { [&mut pb, &mut pa] };
-                            let (white, _) = play(opening, players, o.limit, true, |_, _| true)?
+                            let mut moves = Vec::new();
+                            let (white, reason) =
+                                play(opening, players, o.limit, true, |m, score| {
+                                    moves.push((m, score));
+                                    true
+                                })?
                                 .expect("nothing stops the game");
+                            if let Some(path) = &o.pgn {
+                                let (na, nb) = (spec_name(a), spec_name(b));
+                                let names = if a_white { [&na, &nb] } else { [&nb, &na] };
+                                let text = pgn(
+                                    names.map(|s| s.as_str()),
+                                    &opening,
+                                    &moves,
+                                    white,
+                                    reason,
+                                    o.limit,
+                                );
+                                let file = std::fs::OpenOptions::new()
+                                    .create(true)
+                                    .append(true)
+                                    .open(path);
+                                file.and_then(|mut f| f.write_all(text.as_bytes()))
+                                    .map_err(|e| format!("{path}: {e}"))?;
+                            }
                             *r = if a_white { white } else { 1.0 - white };
                         }
                         let mut t = tally.lock().unwrap();

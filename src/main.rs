@@ -26,7 +26,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   gen-decisions       controller data: as above, plus --rate
   gen-ranks           ranker labels from deeper searches: as gen-decisions
   worth-eval          search-worthiness probability of --fen with --worth
-  gen-worth           search-worthiness labels: --out --count --depth --seed --threads --net
+  gen-worth           search-worthiness labels: --out --count --depth --shallow --seed --threads --net
   train-nnue          --data --out --hidden --epochs --threads --kings flat|buckets
   nnue-loss           loss of --net on the first --count positions of --data (.bin)
   learn-pruning       as gen-positions, plus --rate; --games counts pairs
@@ -35,7 +35,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   match               --pairs --movetime (ms) or --nodes --threads --seed --elo0 --elo1
                       --a-net --a-controller --a-ranker --b-net --b-controller --b-ranker
   versus              two UCI programs: --a --a-options --b --b-options, rest as above;
-                      --tc 10+0.1 plays with clocks instead
+                      --tc 10+0.1 plays with clocks instead; --pgn FILE saves the games
                       (options look like Threads=1,UCI_Elo=2000)";
 
 type CliResult = Result<(), String>;
@@ -155,6 +155,7 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             &o.text("out", "worth.bin"),
             o.get("count", 1000usize)?,
             o.get("depth", 16)?,
+            o.get("shallow", 6)?,
             o.get("seed", 1)?,
             o.get("threads", 1usize)?,
             o.evaluator("net")?,
@@ -237,6 +238,7 @@ fn run(cmd: &str, o: &Options) -> CliResult {
                 seed: o.get("seed", 1)?,
                 elo0: o.get("elo0", 0.0)?,
                 elo1: o.get("elo1", 10.0)?,
+                pgn: o.0.get("pgn").cloned(),
             };
             let t = arena::versus(&spec("a"), &spec("b"), &options)?;
             report(&t, options.elo0, options.elo1);
