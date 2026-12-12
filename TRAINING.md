@@ -7,20 +7,75 @@ pip install kaggle && kaggle auth login
 python3 kaggle/launch.py status
 ```
 
+Use a Kaggle account with notebook Internet access and GPU access for the
+training runs. Run the examples from the repository root.
+
 ## Data rule
 
 Every score Stardust learns from comes from Stardust's own search. No other engine's evaluations are used. Lichess games supply only positions and results; Stardust scores each position itself (`score-games`).
 
-## The search-worthiness model (first priority)
+## Score Lichess games
 
-The model decides, at each node, whether a position hides something a short search would miss. Worthy positions are never pruned; dead ones are searched shallower. Its value is the depth it buys, so it gets most of the CPU.
+The [games notebook](kaggle/games.ipynb) streams one month of rated standard
+games from the [Lichess open database](https://database.lichess.org) on a CPU.
+A seed selects the month: `1` is January 2023, `2` is February 2023, and `13`
+is January 2024. Only choose months already available in the database.
 
 ```bash
-python3 kaggle/launch.py worth 1 2 3      # label positions: depth 16 against depth 6 (CPU, 11.5 h each)
-python3 kaggle/launch.py worth-train      # one model from every finished labelling run (GPU)
+python3 kaggle/launch.py games 1 2
+python3 kaggle/launch.py status
 ```
 
-A label records how much a depth-16 search finds beyond a depth-6 search of the same position (`gen-worth --depth 16 --shallow 6`). The trainer (`kaggle/train_worth.py`) fits the worthy and dead thresholds itself and keeps the best held-out epoch. The training notebook ends with a screening match; confirm a winner at 60+0.6 before installing it.
+Each run feeds `FEN|result` lines to `stardust score-games`, which scores
+positions using Stardust's own search. Lichess provides the games and results,
+not the evaluations. Output parts are named `games-SEED-PART.bin`. Leave the
+notebooks' outputs on Kaggle: `launch.py train` adds the completed `games`
+and `gen` runs as notebook inputs for evaluation-network training.
+
+To run the notebook manually, upload `kaggle/games.ipynb`, choose **Accelerator:
+None**, turn **Internet** on, choose the `SEED` in the first code cell, and
+select **Save Version → Save & Run All**. Use a new seed for a different month.
+
+## Train the search-worthiness model
+
+The worth model predicts which shallow searches are likely to miss large
+improvements over their initial score. This is a separate model and label
+format, not another source of evaluation-network positions.
+
+1. Run the [labelling notebook](kaggle/worth.ipynb) on CPU with distinct seeds.
+   It runs `stardust gen-worth` and saves `worth-SEED.bin`. Each label records
+   what a depth-16 search finds compared with a depth-6 search of the same
+   position, with a fresh table for each search.
+2. Wait for at least one labelling notebook to finish. Then run the
+   [training notebook](kaggle/worth-train.ipynb) on GPU. The launcher attaches
+   completed `stardust-worth-*` notebooks as inputs; it does not include runs
+   still in progress. The notebook combines their labels, fits the thresholds
+   using `kaggle/train_worth.py`, and writes one `stardust.worth`.
+
+```bash
+python3 kaggle/launch.py worth 1 2 3
+python3 kaggle/launch.py status
+# After at least one label run completes:
+python3 kaggle/launch.py worth-train
+```
+
+For manual runs, turn **Internet** on in both notebooks. For `worth.ipynb`,
+use **Accelerator: None** and change `SEED` for each label run. For
+`worth-train.ipynb`, enable a **GPU** and add the completed labelling notebook
+outputs as inputs before it starts; otherwise the notebook cannot find any
+`worth-*.bin` files.
+
+Download `stardust.worth` from the training notebook's output. The notebook
+ends with a fast screening match; use the same evaluation network for both
+engines to isolate the effect of the worth model in a local long-game test:
+
+```bash
+BASE=nets/stardust.nnue scripts/quick.sh nets/stardust.nnue stardust.worth
+```
+
+The candidate uses `WorthFile`; the baseline does not. The script defaults to
+60 seconds plus 0.6 seconds per move. The default baseline in other invocations
+is the archived 512-wide evaluation network.
 
 ## The NNUE evaluator
 
@@ -38,7 +93,7 @@ Long games decide. Fast games are only screens: a result at 20 ms has reversed a
 
 ```bash
 scripts/quick.sh new.nnue                       # vs the base network, 60+0.6, SPRT
-scripts/quick.sh nets/stardust.nnue new.worth   # a new search-worthiness model
+BASE=nets/stardust.nnue scripts/quick.sh nets/stardust.nnue new.worth # isolate the worth model
 SF=3190 scripts/quick.sh                        # vs Stockfish at UCI_Elo 3190
 ```
 
