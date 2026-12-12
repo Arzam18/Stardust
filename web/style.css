@@ -188,7 +188,6 @@ aside:has(#reviewPane:not([hidden])) #statusText { display: none; }
 .tools button:hover:not(:disabled) svg { animation: bob .5s steps(2) infinite; }
 
 .title { padding: 16px; font-size: 14px; line-height: 28px; font-weight: 800; letter-spacing: .2em; text-transform: uppercase; border-bottom: 2px solid var(--line); margin-bottom: 16px; }
-.title::before { content: "▚ "; color: var(--hot); }
 aside h3 { font-size: 11px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); margin: 16px 0 8px; }
 #arenaSetup { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 16px 0; scrollbar-width: thin; scrollbar-color: var(--line-hi) transparent; } #arenaSetup h3:first-child { margin-top: 0; } #arenaSetup p { color: var(--muted); font-size: 12px; margin-top: 16px; }
 #arenaOpponents { display: grid; grid-template-columns: 1fr 1fr; }
@@ -210,7 +209,6 @@ dialog[open] { opacity: 1; transform: none; }
 dialog::backdrop { background: repeating-conic-gradient(#000000b3 0 25%, #00000040 0 50%) 0 0 / 8px 8px; opacity: 0; transition: opacity .3s ease-out, overlay .35s allow-discrete, display .35s allow-discrete; } dialog[open]::backdrop { opacity: 1; }
 @starting-style { dialog[open] { opacity: 0; transform: translateY(16px) scale(.96); } dialog[open]::backdrop { opacity: 0; } }
 dialog h2 { font-size: 15px; line-height: 28px; font-weight: 800; letter-spacing: .22em; text-transform: uppercase; }
-dialog > h2::before { content: "▚ "; color: var(--hot); } dialog > h2::after { content: " ▞"; color: var(--hot); }
 dialog h3 { text-align: left; font-size: 11px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); margin: 16px 0 8px; }
 .choices { display: flex; gap: 8px; }
 .choices button { flex: 1; height: 44px; padding: 0 4px; background: var(--raised); color: var(--soft); font-weight: 700; clip-path: var(--notch); box-shadow: inset 0 -3px #00000033; }
