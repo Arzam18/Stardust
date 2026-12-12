@@ -454,17 +454,17 @@ impl Searcher {
         }
     }
 
-    /// Whether the search-worthiness model sees something here that only a
-    /// deep search would find, so nothing should be pruned. Asked only where
-    /// pruning could happen: shallow, non-PV nodes whose score is below alpha.
-    fn worthy(&mut self, board: &Board, ply: usize) -> bool {
-        let Some(w) = self.worth.clone() else { return false };
-        let Evaluator::Nnue(net) = &self.evaluator else { return false };
+    /// The search-worthiness model's verdict on this position: worthy (prune
+    /// nothing), dead (search shallower) or unsure.
+    fn verdict(&mut self, board: &Board, ply: usize) -> crate::worth::Verdict {
+        use crate::worth::Verdict;
+        let Some(w) = self.worth.clone() else { return Verdict::Unsure };
+        let Evaluator::Nnue(net) = &self.evaluator else { return Verdict::Unsure };
         if net.hidden != w.hidden {
-            return false;
+            return Verdict::Unsure;
         }
         self.sync_accumulators(ply);
-        w.worthy(&self.acc[ply], board)
+        w.verdict(&self.acc[ply], board)
     }
 
     fn enter(&mut self, new: &Board, ply: usize) {
@@ -635,6 +635,23 @@ impl Searcher {
             }
         }
 
+        // Search-worthiness, asked once per shallow non-PV node: a worthy position
+        // below alpha has nothing pruned; a dead one is searched shallower.
+        let mut worthy = false;
+        if self.worth.is_some()
+            && ply > 0
+            && !pv_node
+            && !in_check
+            && excluded.is_none()
+            && (2..=10).contains(&depth)
+        {
+            match self.verdict(board, ply) {
+                crate::worth::Verdict::Worthy => worthy = depth <= 8 && eval.score <= alpha,
+                crate::worth::Verdict::Dead => depth -= 1 + (depth >= 6) as i32,
+                _ => {}
+            }
+        }
+
         // A search result is a better guess than the static score.
         let static_score = eval.score;
         let mut eval = eval;
@@ -743,14 +760,6 @@ impl Searcher {
         let (mut tried_captures, mut n_captures) = ([Move::NONE; 32], 0);
         let mut index = 0;
 
-        // Asked once per node, before any move is pruned.
-        let worthy = self.worth.is_some()
-            && ply > 0
-            && !pv_node
-            && !in_check
-            && depth <= 8
-            && eval.score <= alpha
-            && self.worthy(board, ply);
         while let Some(m) = picker.next() {
             if m == excluded {
                 continue;

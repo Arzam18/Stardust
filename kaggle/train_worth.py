@@ -17,7 +17,7 @@ import numpy as np, torch
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from train_gpu import RECORD, Net, decode, load_network  # noqa: E402
 
-MAGIC = b"SDWORTH1"
+MAGIC = b"SDWORTH2"
 
 
 def main():
@@ -28,6 +28,10 @@ def main():
     ap.add_argument("--margin", type=int, default=100)
     ap.add_argument("--hidden", type=int, default=8, help="neurons in the head")
     ap.add_argument("--recall", type=float, default=0.9)
+    ap.add_argument("--dead-margin", type=int, default=50,
+                    help="a position is not dead if the deep search moves the static score this much")
+    ap.add_argument("--dead-miss", type=float, default=0.01,
+                    help="largest share of not-dead positions allowed under the dead threshold")
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--batch", type=int, default=4096)
     args = ap.parse_args()
@@ -38,7 +42,11 @@ def main():
     deep = (rec[:, 26].int() | rec[:, 27].int() << 8).short().float()
     stat = (rec[:, 29].int() | rec[:, 30].int() << 8).short().float()
     label = (deep - stat >= args.margin).float()
-    print(f"{len(rec):,} positions, {label.mean() * 100:.1f}% worthy", flush=True)
+    # Not dead: a deep search moves the score by this much either way, up (a hidden
+    # resource) or down (a hidden refutation). Both matter once depth is cut.
+    alive = (deep - stat).abs() >= args.dead_margin
+    print(f"{len(rec):,} positions, {label.mean() * 100:.1f}% worthy, "
+          f"{alive.float().mean() * 100:.1f}% move {args.dead_margin}+ cp", flush=True)
 
     data = open(args.net, "rb").read()
     h, kings = struct.unpack("<I", data[8:12])[0], list(data[12:44])
@@ -98,11 +106,19 @@ def main():
 
     p, y = held_out()
     threshold = p[y == 1].quantile(1 - args.recall).item() if (y == 1).any() else 0.5
-    out = bytearray(MAGIC) + struct.pack("<IIf", h, k, threshold)
+    # Dead: so low that at most --dead-miss of the positions where a deep search moves
+    # the score fall under it. Strict on purpose: a wrongly dead position is searched
+    # shallower and its hidden resource can be missed.
+    live = alive[held]
+    dead = p[live].quantile(args.dead_miss).item() if live.any() else -1.0
+    cut = (p < dead).float().mean().item()
+    print(f"dead below {dead:.4f}: {cut * 100:.0f}% of positions searched shallower, "
+          f"{(p[live] < dead).float().mean().item() * 100:.1f}% of score-moving ones wrongly among them", flush=True)
+    out = bytearray(MAGIC) + struct.pack("<IIff", h, k, threshold, dead)
     for t in params:
         out += t.detach().float().cpu().numpy().astype("<f4").tobytes()
     open(args.out, "wb").write(out)
-    print(f"wrote {args.out}: threshold {threshold:.3f}", flush=True)
+    print(f"wrote {args.out}: worthy from {threshold:.3f}, dead below {dead:.4f}", flush=True)
 
 
 if __name__ == "__main__":

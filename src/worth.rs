@@ -7,11 +7,13 @@
 //! deliberately deep from an empty table, and a position is *worthy* when that
 //! deep score beats its static score by a clear margin. The search then never
 //! prunes moves (quiet or losing captures) in a position the model calls
-//! worthy. It starts strict, vetoing only where it is confident, and can be
-//! allowed to prune more elsewhere as it improves.
+//! worthy. At the other end, a position it is very sure is *dead* (nothing a
+//! deep search would find) is searched shallower, which is where the saved
+//! nodes and the extra depth come from. The dead threshold is set strictly, so
+//! almost no position with a hidden resource falls under it.
 //!
-//! File: magic, u32 H (network width), u32 K (hidden), f32 threshold, then f32
-//! w1 [K][2H], b1 [K], w2 [K], b2. Inputs are the squared clipped accumulator
+//! File: magic, u32 H (network width), u32 K (hidden), f32 threshold, (version
+//! 2 only) f32 dead threshold, then f32 w1 [K][2H], b1 [K], w2 [K], b2. Inputs are the squared clipped accumulator
 //! values, side to move first, as the network's own output layer sees them.
 use crate::board::Board;
 use crate::nnue::{Accumulator, QA};
@@ -22,7 +24,18 @@ use crate::types::*;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
-pub const MAGIC: &[u8; 8] = b"SDWORTH1";
+pub const MAGIC: &[u8; 8] = b"SDWORTH2";
+const MAGIC_V1: &[u8; 8] = b"SDWORTH1";
+
+/// What the model says about a position.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Verdict {
+    /// A deep search may find much more here: prune nothing.
+    Worthy,
+    /// Very likely nothing hidden: search it shallower.
+    Dead,
+    Unsure,
+}
 
 #[derive(Clone, Debug)]
 pub struct Worth {
@@ -30,6 +43,8 @@ pub struct Worth {
     pub k: usize,
     /// A position is worthy when its probability reaches this.
     pub threshold: f32,
+    /// A position is dead below this (negative: never).
+    pub dead: f32,
     /// In memory [2H][K], so each active input adds one row.
     w1: Vec<f32>,
     b1: Vec<f32>,
@@ -39,15 +54,24 @@ pub struct Worth {
 
 impl Worth {
     pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
-        let body = data.strip_prefix(MAGIC.as_slice()).ok_or("not a Stardust worth model")?;
-        if body.len() < 12 {
+        let (body, v2) = match data.strip_prefix(MAGIC.as_slice()) {
+            Some(b) => (b, true),
+            None => {
+                (data.strip_prefix(MAGIC_V1.as_slice()).ok_or("not a Stardust worth model")?, false)
+            }
+        };
+        let head = if v2 { 16 } else { 12 };
+        if body.len() < head {
             return Err("worth model too short".into());
         }
         let u = |i: usize| u32::from_le_bytes(body[i..i + 4].try_into().unwrap()) as usize;
-        let (hidden, k) = (u(0), u(4));
-        let threshold = f32::from_le_bytes(body[8..12].try_into().unwrap());
-        let f: Vec<f32> =
-            body[12..].chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+        let g = |i: usize| f32::from_le_bytes(body[i..i + 4].try_into().unwrap());
+        let (hidden, k, threshold) = (u(0), u(4), g(8));
+        let dead = if v2 { g(12) } else { -1.0 };
+        let f: Vec<f32> = body[head..]
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
         let n = 2 * hidden;
         if hidden == 0 || k == 0 || k > 64 || f.len() != k * n + 2 * k + 1 {
             return Err("worth model has the wrong size".into());
@@ -63,6 +87,7 @@ impl Worth {
             hidden,
             k,
             threshold,
+            dead,
             w1,
             b1: rest[..k].to_vec(),
             w2: rest[k..2 * k].to_vec(),
@@ -94,8 +119,15 @@ impl Worth {
         1.0 / (1.0 + (-out).exp())
     }
 
-    pub fn worthy(&self, acc: &Accumulator, board: &Board) -> bool {
-        self.probability(acc, board) >= self.threshold
+    pub fn verdict(&self, acc: &Accumulator, board: &Board) -> Verdict {
+        let p = self.probability(acc, board);
+        if p >= self.threshold {
+            Verdict::Worthy
+        } else if p < self.dead {
+            Verdict::Dead
+        } else {
+            Verdict::Unsure
+        }
     }
 }
 
