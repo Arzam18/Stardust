@@ -7,6 +7,8 @@
   <meta name="robots" content="noindex">
   <title>Battle Chess</title>
   <link rel="preconnect" href="https://cors.archive.org" crossorigin>
+  <link rel="preload" as="fetch" crossorigin href="https://cors.archive.org/cors/mac_MacOS_6.0.8/MacOS_6.0.8_System_Startup.img">
+  <link rel="preload" as="fetch" crossorigin href="https://cors.archive.org/cors/BattleChessMacintosh/BattleChess.img">
   <link rel="preconnect" href="https://emularity-bios.ux-b.archive.org" crossorigin>
   <link rel="preload" as="script" href="https://emularity-engine.ux-b.archive.org/pce-macplus.js.gz">
   <script defer src="https://archive.org/services/emularity/engine/browserfs.min.js"></script>
@@ -19,10 +21,11 @@
       padding: 8px 12px; border: 1px solid #555; border-radius: 100px; background: #161616; color: #ddd;
       text-decoration: none; font-size: .85rem }
     .source:hover, .source:focus-visible { border-color: #ddd; color: white }
-    main { min-height: 0; padding-top: max(48px, calc(env(safe-area-inset-top) + 44px)); display: grid; place-items: center }
+    main { --clearance: max(48px, calc(env(safe-area-inset-top) + 44px), env(safe-area-inset-bottom));
+      min-height: 0; display: grid; place-items: center }
     #screen { grid-area: 1 / 1; position: relative; background: #000; overflow: hidden }
-    canvas { display: block; width: min(100vw, (100vh - 48px) * 512 / 342) !important;
-      width: min(100vw, (100dvh - max(48px, calc(env(safe-area-inset-top) + 44px))) * 512 / 342) !important;
+    canvas { display: block; width: min(100vw, (100vh - 2 * var(--clearance)) * 512 / 342) !important;
+      width: min(100vw, (100dvh - 2 * var(--clearance)) * 512 / 342) !important;
       height: auto !important; touch-action: none; image-rendering: pixelated }
     canvas:focus { outline: none }
     .emularity-splash-screen, [hidden] { display: none !important }

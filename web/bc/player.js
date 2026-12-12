@@ -1,4 +1,6 @@
 const canvas = document.querySelector('canvas')
+// SDL moves pixels between its framebuffer and the canvas on every draw.
+const context = canvas.getContext('2d', { alpha: false, willReadFrequently: true })
 const status = document.querySelector('#status')
 const engine = 'https://emularity-engine.ux-b.archive.org/'
 const bios = 'https://emularity-bios.ux-b.archive.org/'
@@ -79,7 +81,7 @@ async function click(x, y, count = 2) {
 // Finder and the game draw directly to a monochrome framebuffer. Sample small
 // regions only during startup so slower machines never have to race a timer.
 function whiteFraction(x, y, width, height) {
-  const pixels = canvas.getContext('2d').getImageData(x, y, width, height).data
+  const pixels = context.getImageData(x, y, width, height).data
   let white = 0
   for (let i = 0; i < pixels.length; i += 4) if (pixels[i] > 128) white++
   return white / (width * height)
@@ -90,10 +92,11 @@ async function launch() {
   const timing = window._emscripten_set_main_loop_timing
   const boost = typeof timing === 'function' && loop?.timingMode === 1
   const originalInterval = loop?.timingValue
-  if (boost) timing(0, 3)
+  // Shorten the startup frame interval and restore frame sync for play.
+  if (boost) timing(0, 1)
   try {
-    for (let poll = 0; poll < 160; poll++) {
-      await wait(200)
+    for (let poll = 0; poll < 320; poll++) {
+      await wait(100)
       const menu = whiteFraction(215, 2, 110, 15)
       if (menu > .76 && menu < .88) {
         // The game has replaced Finder's menu bar. Dismiss the title once drawn.
@@ -110,11 +113,11 @@ async function launch() {
         if (files > .8 && files < .96) {
           progress.value = 4
           await click(23, 105)
-          await wait(900)
+          await wait(700)
         } else if (progress.value < 4 && (disk > .72 || disk < .28)) {
           progress.value = 3
           await click(471, 104)
-          await wait(540)
+          await wait(400)
         }
       }
     }
