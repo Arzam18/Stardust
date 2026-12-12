@@ -45,6 +45,21 @@ jobs:
         with:
           path: out
           merge-multiple: true
+      - uses: actions/checkout@v6
+        with:
+          path: src
+      - name: Bundle the Windows and Linux builds with a readme and the license
+        run: |
+          v="$GITHUB_REF_NAME"
+          for os in windows linux; do
+            d="stardust-$v-$os"
+            mkdir "$d"
+            cp out/*-$os-* "$d/"
+            chmod +x "$d"/*
+            sed "s/VERSION/$v/g" src/dist/README.txt > "$d/README.txt"
+            cp src/LICENSE "$d/LICENSE.txt"
+            zip -qr "out/$d.zip" "$d"
+          done
       - run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Stardust $GITHUB_REF_NAME" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
