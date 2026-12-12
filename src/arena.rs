@@ -19,6 +19,7 @@ pub struct UciEngine {
     child: Child,
     input: ChildStdin,
     lines: Receiver<String>,
+    name: String,
 }
 
 impl UciEngine {
@@ -39,7 +40,8 @@ impl UciEngine {
                 }
             }
         });
-        let mut e = UciEngine { child, input, lines };
+        let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        let mut e = UciEngine { child, input, lines, name };
         let patience = Duration::from_secs(20);
         e.send("uci")?;
         e.wait_for("uciok", patience)?;
@@ -100,6 +102,17 @@ impl UciEngine {
         let lines = self.wait_for("bestmove", wait)?;
         let uci = lines.last().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("");
         let m = g.board.parse_uci(uci).ok_or(format!("illegal move {uci}"))?;
+        // STARDUST_SEARCH_LOG=file keeps each engine's last search report per move.
+        if let Ok(path) = std::env::var("STARDUST_SEARCH_LOG") {
+            if let Some(info) =
+                lines.iter().rev().find(|l| l.contains(" depth ") && l.contains(" nodes "))
+            {
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path)
+                {
+                    let _ = writeln!(f, "{}\t{info}", self.name);
+                }
+            }
+        }
         Ok((m, lines.iter().rev().find_map(|l| parse_score(l))))
     }
 
