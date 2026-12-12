@@ -10,12 +10,12 @@ Stardust is a chess engine written from scratch in Rust by one author, released 
 
 **The stack (the project's research focus; keep all work on it):**
 1. **Evaluator:** a 1024-wide NNUE (`src/nnue.rs`, `nets/stardust.nnue`). Train it further on Kaggle (`kaggle/train.ipynb`, warm start from the installed file) until it beats the archived 512 network, then keep growing it as data allows.
-2. **Search-worthiness model:** `src/worth.rs`, arguably the more important of the two. A small head on the evaluator's accumulator judges each shallow non-PV node (2 to 10 plies left) once:
+2. **Search-worthiness model:** `src/worth.rs`, arguably the more important of the two. A network about half the evaluator's size (its own input layer, 512 per side and updated incrementally, then 1024 → 32 → 32 → 1; the input layer starts as a copy of the evaluator's 512 most important neurons) judges each shallow non-PV node (2 to 10 plies left) once:
    - **worthy** (a deliberately deep search finds much more than the static score: a hidden sacrifice or defence): nothing is pruned there when the score is below alpha;
    - **dead** (very likely nothing hidden): searched 1 ply shallower, 2 from depth 6. This is how it buys depth with fewer nodes;
    - **unsure**: normal search.
 
-   Labels come from `gen-worth`: self-play positions searched to depth 16 from an empty table, storing the deep and static scores. `kaggle/train_worth.py` sets the worthy threshold for 90% recall and the dead threshold strictly (at most 1% of positions whose score the deep search moves by 50+ cp, either way, may fall under it). Format `SDWORTH2` (`SDWORTH1` files load with no dead verdict). Labelling runs on Kaggle (`kaggle/worth.ipynb`), and `kaggle/worth-train.ipynb` trains one model on every finished run's labels. Loaded with UCI `WorthFile`; not built in until a trained file wins at 60+0.6. The older per-move ranker (`src/ranker.rs`) lost −130 to −149 Elo and is kept only for comparison.
+   Labels come from `gen-worth`: self-play positions searched to depth 16 from an empty table, storing the deep and static scores. `kaggle/train_worth.py` sets the worthy threshold for 90% recall and the dead threshold strictly (at most 1% of positions whose score the deep search moves by 50+ cp, either way, may fall under it). Format `SDWORTH3` (older `SDWORTH1`/`2` heads on the evaluator's accumulator still load); `stardust worth-eval` prints a position's probability. Labelling runs on Kaggle (`kaggle/worth.ipynb`), and `kaggle/worth-train.ipynb` trains one model on every finished run's labels. Loaded with UCI `WorthFile`; not built in until a trained file wins at 60+0.6. The older per-move ranker (`src/ranker.rs`) lost −130 to −149 Elo and is kept only for comparison.
 
 **Training data:** every position is scored by Stardust itself: self-play games, and Lichess human games searched by Stardust (`score-games`, `kaggle/games.ipynb`). **No other engine's evaluations are used** (not Stockfish's, not Leela's, not the Lichess evaluation database). The short-term goal is a billion positions.
 
@@ -122,7 +122,7 @@ Playing strength is the only measure that counts.
 
 The issue tracker on GitHub lists open work with what "done" means. The main threads:
 
-- **Search-worthiness model:** labelling runs on Kaggle; each finished run triggers `worth-train`. Test each `.worth` with `scripts/quick.sh nets/stardust.nnue model.worth` at 60+0.6 and compare depth and nodes with `STARDUST_SEARCH_LOG`. Build it in only after it wins. Its head costs 20 to 25% speed (issue #11).
+- **Search-worthiness model:** labelling runs on Kaggle; each finished run triggers `worth-train`. Test each `.worth` with `scripts/quick.sh nets/stardust.nnue model.worth` at 60+0.6 and compare depth and nodes with `STARDUST_SEARCH_LOG`. Build it in only after it wins. The old small head cost 20 to 25% speed (issue #11); the v3 network costs little in first tests.
 - **Evaluator:** warm-started training stalls after one pass at the current learning rate (issue #12); retrain until the 1024 beats the 512 (issue #3), then grow the width as data allows.
 - **Data:** toward a billion positions from self-play and Stardust-scored Lichess games (issue #5).
 - **Time management** for long games (issue #2).

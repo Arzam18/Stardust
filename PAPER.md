@@ -7,7 +7,7 @@
 Stardust is built from two learned models working together.
 
 - **The evaluation network** (NNUE) scores a position. It has 1024 neurons per side, 8 king buckets, 8 output buckets and squared clipped ReLU activations, and it has two outputs: the score and an estimate of its own error. It is trained only on positions that Stardust itself scored: positions from its own self-play games, and positions from human games on Lichess, each searched by Stardust. No other engine's evaluations are used.
-- **The search-worthiness network** decides, for one position at a time, whether more search could still find something the static score misses, such as a hidden sacrifice or defence. It is a small head on the evaluation network's accumulator, so it reads the position the way the evaluator does and costs almost nothing. It learns from positions searched deliberately deep: a position is worth searching when the deep score beats the static score by a wide margin. It starts out strict, only stopping pruning where it sees hidden resources, and is allowed to prune more as its data grows.
+- **The search-worthiness network** decides, for one position at a time, whether more search could still find something the static score misses, such as a hidden sacrifice or defence. It is a network about half the evaluator's size: its own input layer (512 neurons per side, updated incrementally as moves are made) followed by two hidden layers of 32 and one output. Its input layer starts as a copy of the evaluator's most important neurons, so it begins from what the evaluator knows and learns its own patterns from far fewer labels. It learns from positions searched deliberately deep: a position is worth searching when the deep score beats the static score by a wide margin. It starts out strict, only stopping pruning where it sees hidden resources, and is allowed to prune more as its data grows.
 
 Both run inside a principal variation search whose pruning settings are themselves learned from game results. The goal is to beat Stockfish at its 3190 Elo setting and then enter the public rating lists.
 
@@ -18,7 +18,7 @@ The work below led here. Alpha-beta engines spend most of their time deciding wh
 | Part | What it does |
 |---|---|
 | Evaluation network | 1024-wide NNUE, king and output buckets, score plus predicted error |
-| Search-worthiness network | Head on the evaluator's accumulator: worth searching deeper, yes or no |
+| Search-worthiness network | Own input layer (512 per side) → 32 → 32 → 1: worthy, dead or unsure |
 | Search | Principal variation search, shared hash table, several threads (Lazy SMP) |
 | Learned search settings | 41 weights for reductions, skips, null move, ProbCut and quiescence, learned from games |
 | Correction history | Corrects the static score by pawn structure, each side's pieces and the last two moves |
