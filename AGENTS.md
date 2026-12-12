@@ -6,15 +6,26 @@ A guide for AI agents (and new contributors) working on Stardust. Read it before
 
 Stardust is a chess engine written from scratch in Rust by one author, released under the MIT license. It is playable at <https://stardustchess.online>.
 
-**The goal:** beat Stockfish at `UCI_Elo=3190`, then enter the CCRL and CEGT rating lists.
+**The goal:** a strong engine on the CCRL and CEGT rating lists, built on two learned models. Version 1.0.0 is released (GitHub Releases) and beats Stockfish's `UCI_Elo=3190` setting in long games; the next targets are a clearly higher rating and full-strength Stockfish.
 
 **The stack (the project's research focus; keep all work on it):**
 1. **Evaluator:** a 1024-wide NNUE (`src/nnue.rs`, `nets/stardust.nnue`). Train it further on Kaggle (`kaggle/train.ipynb`, warm start from the installed file) until it beats the archived 512 network, then keep growing it as data allows.
-2. **Search-worthiness model:** `src/worth.rs`. A small head on the evaluator's accumulator answers one question per position: does a deliberately deep search find much more here than the static score (a hidden sacrifice or defence)? Labels from `gen-worth` (self-play positions searched to depth 16 from an empty table), trained by `kaggle/train_worth.py` on Kaggle (`kaggle/worth.ipynb`). It starts strict: it only vetoes pruning in positions it flags (UCI `WorthFile`), and is allowed to prune more as it improves. The older per-move ranker (`src/ranker.rs`) lost −130 to −149 Elo and is kept only for comparison.
+2. **Search-worthiness model:** `src/worth.rs`, arguably the more important of the two. A small head on the evaluator's accumulator judges each shallow non-PV node (2 to 10 plies left) once:
+   - **worthy** (a deliberately deep search finds much more than the static score: a hidden sacrifice or defence): nothing is pruned there when the score is below alpha;
+   - **dead** (very likely nothing hidden): searched 1 ply shallower, 2 from depth 6. This is how it buys depth with fewer nodes;
+   - **unsure**: normal search.
+
+   Labels come from `gen-worth`: self-play positions searched to depth 16 from an empty table, storing the deep and static scores. `kaggle/train_worth.py` sets the worthy threshold for 90% recall and the dead threshold strictly (at most 1% of positions whose score the deep search moves by 50+ cp, either way, may fall under it). Format `SDWORTH2` (`SDWORTH1` files load with no dead verdict). Labelling runs on Kaggle (`kaggle/worth.ipynb`), and `kaggle/worth-train.ipynb` trains one model on every finished run's labels. Loaded with UCI `WorthFile`; not built in until a trained file wins at 60+0.6. The older per-move ranker (`src/ranker.rs`) lost −130 to −149 Elo and is kept only for comparison.
+
+**Training data:** every position is scored by Stardust itself: self-play games, and Lichess human games searched by Stardust (`score-games`, `kaggle/games.ipynb`). **No other engine's evaluations are used** (not Stockfish's, not Leela's, not the Lichess evaluation database). The short-term goal is a billion positions.
 
 Older networks live in `nets/archive/` for comparison. Side experiments (root culling, probability depth, layer-stack networks, position volatility) were removed; don't revive them.
 
-**Where it stands (December 2026):** about 3150 on Stockfish's `UCI_Elo` scale, with one thread at 200 ms per move: −45 ± 39 against `UCI_Elo=3190` (100 games) with the king-bucket network, up from −108 ± 53 before it. Full-strength Stockfish is roughly 500–600 Elo stronger. Stardust searches about 3× more nodes per second than Stockfish, but its evaluation is weaker. Evaluation quality is the main gap, not speed.
+**Where it stands (December 2026), one thread each:**
+- Against Stockfish `UCI_Elo=3190` at 60 s + 0.6 s: **+134 ± 59** (32 / 18 / 10). At 200 ms per move the same build scored −86 ± 49, and at 20 ms a misleading +83: Stockfish's Elo setting is calibrated at 60+0.6 and plays far below it in fast games, so never judge against it with fast games.
+- Against full-strength Stockfish at 60+0.6: 0 wins, 3 draws, 7 losses (10 games).
+- The installed 1024 network is still about 29 Elo behind the archived 512 in fast games.
+- Search shape against full Stockfish (`STARDUST_SEARCH_LOG`): Stardust searches ~2× the nodes per second and ~2× the nodes per move, at the same median depth (17), but Stockfish's 90th-percentile depth is 26 against our 20. Its pruning and evaluation buy more depth per node. That gap is what the search-worthiness model targets.
 
 ## Repository map
 
@@ -23,26 +34,26 @@ Older networks live in `nets/archive/` for comparison. Side experiments (root cu
 | `src/board.rs`, `movegen.rs`, `attacks.rs`, `types.rs` | Bitboards, magic sliders, fully legal move generation, FEN, Zobrist hashing, SEE. Supports Chess960. |
 | `src/eval.rs` | The `Evaluator` enum: `Nnue` (default) or `Classic` (hand-written). Every evaluation returns a **score and an uncertainty**. |
 | `src/nnue.rs` | The network: (768 × king buckets → 1024) × 2 perspectives → 8 piece-count buckets × 2 outputs (score, uncertainty). Incrementally updated, with a per-thread refresh cache for king moves that change bucket. File format v3 stores the king-bucket layout; The built-in network uses 8 king buckets; v2 files (one bucket) still load. |
-| `src/search.rs` | Iterative-deepening PVS: aspiration windows, null move, ProbCut, singular extensions, late-move reductions, quiet and capture history, Lazy SMP threads, time management, pondering, Syzygy probing. The largest file. |
+| `src/search.rs` | Iterative-deepening PVS: aspiration windows, null move, ProbCut, singular extensions, late-move reductions, quiet and capture history, four correction-history tables (pawn, each side's non-pawn pieces, last two moves), hindsight depth adjustment for reduced moves, the search-worthiness verdict, Lazy SMP threads, time management, pondering, Syzygy probing. The largest file. |
 | `src/pruning.rs` | 41 learned weights that adjust the hand-written pruning and reduction rules. All zeros gives the plain rules. |
 | `src/controller.rs` | A tiny network that picks reductions. Experimental and **off by default**, because no version has beaten `pruning.rs`. |
 | `src/worth.rs` | The search-worthiness model (see the stack above): file format, inference on the accumulator, and `gen-worth` labelling. |
-| `src/ranker.rs` | The search-worthiness network, Stardust's second model. One tiny network (15 → 16 → 1) shared by every late move predicts whether the move is still worth searching (labels from searches two plies deeper, `gen-ranks`), then picks the cheapest choice: search deeper, reduce, or skip. Checks, evasions and winning captures are never reduced further. Ships built in once `nets/stardust.rank` exists (it must win a match first); UCI `RankerFile` loads another, `none` turns it off. Trained by `kaggle/ranker.ipynb` and `train_ranker.py`. |
+| `src/ranker.rs` | The retired per-move ranker (15 → 16 → 1 per late move: reduce or skip, labels from `gen-ranks`). It lost −130 to −149 and is off unless UCI `RankerFile` loads one. Kept for comparison only. |
 | `src/tt.rs` | Lock-free transposition table, with four slots per 64-byte bucket and XOR-checked entries, prefetched during `make_move`. |
 | `src/syzygy.rs`, `fathom/`, `build.rs` | Syzygy tablebases through vendored Fathom (C, MIT), behind the `syzygy` Cargo feature, which is on by default. |
-| `src/uci.rs` | UCI front end. Options: `Hash`, `Threads`, `Ponder`, `UCI_Chess960`, `EvalFile`, `PruningFile`, `ControllerFile`, `SyzygyPath`. |
-| `src/selfplay.rs` | Engine-vs-engine games used for training data, `learn-pruning`, and the strength matches. Self-play games end once the result is clear, or by tablebase with `--syzygy`. |
+| `src/uci.rs` | UCI front end. Options: `Hash` (default 256 MB, as CCRL testers prefer), `Threads`, `Ponder`, `UCI_Chess960`, `EvalFile`, `PruningFile`, `ControllerFile`, `RankerFile`, `WorthFile`, `SyzygyPath`. |
+| `src/selfplay.rs` | Engine-vs-engine games used for training data, `learn-pruning`, and the strength matches; `score-games` scores `fen\|result` lines (Lichess games) with Stardust's search. Self-play games end once the result is clear, or by tablebase with `--syzygy`. |
 | `src/train.rs` | CPU trainers with hand-written gradients (NNUE and controller), plus `convert` for text → binary data. |
-| `src/arena.rs` | UCI client and referee for matches against outside engines (the `versus` command and the website's Arena tab). |
+| `src/arena.rs` | UCI client and referee for matches against outside engines (the `versus` command and the website's Arena tab). `STARDUST_SEARCH_LOG=file` keeps each engine's last search report (depth, nodes) per move. |
 | `src/server.rs`, `play.rs`, `game.rs`, `clock.rs` | The local web server, and engine calls shared by the server and the browser build. |
 | `src/main.rs` | CLI subcommands. Any unknown command prints the full list. |
 | `nets/` | Built-in models, compiled into the binary with `include_bytes!` and `include_str!`: `stardust.nnue`, `stardust.prune`, `stardust.ctrl`. |
 | `web/` | The static website (plain JS modules, no bundler). `web/stardust.wasm` is the browser engine and **is committed**. |
 | `wasm/` | A separate crate that builds `web/stardust.wasm` without the `syzygy` feature. |
-| `scripts/`, `TRAINING.md` | One script per phase of a training generation (`gen.sh`, `train.sh`, `test.sh`, `tune.sh`) for rented machines, and the budget plan. |
-| `kaggle/` | Notebooks for free cloud compute: `generate.ipynb` (self-play data), `train.ipynb` and `train_gpu.py` (the main PyTorch trainer: king buckets with a shared factor, `--init` warm start), and `lichess.ipynb` (trains on the Lichess evaluation database), `ranker.ipynb` (move ranker). The engine reads format v3 only. |
-| `tests/` | `perft.rs` checks move generation against published counts; `search.rs` holds search sanity tests. |
-| `PAPER.md` | A working paper on the learned-pruning research: what was tried, what worked, what failed. |
+| `scripts/`, `TRAINING.md` | `quick.sh`: the standard strength check (all cores, 60+0.6 by default, SPRT; `SF=3190` plays Stockfish's Elo setting). One script per phase of a training generation (`gen.sh`, `train.sh`, `test.sh`, `tune.sh`) for rented machines. |
+| `kaggle/` | Notebooks for free cloud compute, started with `launch.py` (`gen`, `games`, `worth`, `worth-train`, `train`, `status`): `generate.ipynb` (self-play data), `games.ipynb` (Lichess human games scored by Stardust), `worth.ipynb` and `worth-train.ipynb` (search-worthiness labels and training), `train.ipynb` and `train_gpu.py` (the PyTorch trainer: king buckets with a shared factor, `--init` warm start, shuffled streaming for data larger than half the RAM). `lichess.ipynb` trains on Stockfish evaluations and **must not be used**; `ranker.ipynb` is the retired move ranker. |
+| `tests/`, `.github/` | `perft.rs` checks move generation against published counts; `search.rs` holds search sanity tests. CI (`ci.yml`) runs on every push and pull request: fmt, clippy, tests, the wasm build, and an engine job (perft, a UCI game on a clock, bench, Python and notebooks parse). Both jobs must pass before a pull request merges; main cannot be force-pushed or deleted. `release.yml` builds Windows, Linux (AVX2 and x86-64-v2) and macOS binaries and publishes on a `v*` tag. |
+| `PAPER.md` | The working paper: the two-network architecture, and what was tried, what worked and what failed. |
 | `data/` | Local scratch space (git-ignored): logs, training data, match scripts, and `limit.sh`. |
 
 ## Build, test, run
@@ -60,23 +71,20 @@ cargo run --release -- serve          # website with Arena at http://localhost:8
 
 Playing strength is the only measure that counts.
 
-- **Measure with matches.** Use paired games at equal time with fixed openings, and report `Elo ± margin`:
-  - `stardust match` compares settings or networks inside one binary (`--a-net`, `--b-net` and similar flags).
-  - `stardust versus --a X --b Y` plays any two UCI programs.
-  - Small changes need 600+ games at 50 ms per move. Setting `--elo0` and `--elo1` equal (for example both 0) plays every game instead of stopping early with SPRT.
+- **Measure with matches, long games first.** Strength at slow time controls is what the rating lists measure, so it comes first; fast games are only a screen.
+  - `scripts/quick.sh [NET] [WORTH]` is the standard check: all cores, 60 s + 0.6 s, SPRT with wide bounds. `SF=3190` plays Stockfish's Elo setting, `MS=20` a fast screen.
+  - `stardust match` compares settings or networks inside one binary; `stardust versus --a X --b Y` plays any two UCI programs (`--tc 60+0.6` or `--movetime`). Setting `--elo0` and `--elo1` equal plays every game instead of stopping early.
 - **Other numbers don't prove anything.** Faster nodes per second, deeper reported depth, or a lower held-out training loss can all come with an Elo *loss*. Several pruning models with better held-out loss made the engine weaker. See PAPER.md.
-- **Calibrating against Stockfish:** play `stockfish` with `UCI_LimitStrength=true,UCI_Elo=3000` (and 3190) at 200 ms per move, 100 games each.
-- **Never train on Stockfish.** No Stockfish games or evaluations go into training. Stockfish is only an opponent. The Lichess evaluation database is the one outside data source in use.
+- **Calibrating against Stockfish:** `UCI_LimitStrength=true,UCI_Elo=3190` at 60+0.6, never in fast games. Full strength is the next yardstick. Stockfish's Elo setting is rough; an anchored gauntlet against CCRL-rated engines is the citable number (issue #13).
+- **Never train on another engine's evaluations.** Stockfish is only an opponent. Lichess games are used only for their moves and results; every score comes from Stardust's own search.
 - **Only replace a model in `nets/` after a match win.** That covers the network, pruning weights and controller. Keep the old file in git history.
 
 ## Constraints and preferences
 
 - **No new dependencies.** Everything is written here. The only exceptions are Fathom (vendored C) and `cc`, which builds it. Ask before adding a crate.
-- **Keep the author's machine under 20% CPU.**
-  - Run matches with `--threads 1`.
-  - `data/limit.sh` pauses node-limited jobs (`gen-positions`, `gen-decisions`, `learn-pruning`, `train-nnue`, `train-controller`) to stay inside that budget.
-  - Heavy training belongs on Kaggle.
-- **Git:** the author wants each finished change committed and pushed to `main` straight away. Website work sometimes happens on a separate branch (for example `website-dither`).
+- **Compute:** heavy work (data, labels, training) belongs on Kaggle, which is the only cloud in use (5 CPU notebooks at once, 30 GPU hours a week; `data/selfplay-keeper.sh` keeps the slots filled, search-worthiness labelling first). Strength tests may use all but one of the author's cores, with `nice`.
+- **Git:** the author wants each finished change committed and pushed to `main` straight away (admins bypass the PR checks). Commit with explicit paths, never `git commit -a`. Website work sometimes happens on a separate branch (for example `website-dither`).
+- **Releases:** binaries must embed the network, carry the version in the file name and UCI id, and include a Windows AVX2 exe; CCRL testers pick engines from release announcements on their forum, posted by the author.
 - **Rebuilding `web/stardust.wasm` changes the live site** on its next deploy, so ask before doing it.
 - **Adding a web file:** the local server embeds every web file with `include_str!` in `src/server.rs`. A new file needs a route there too, or `serve` returns 404 for it.
 - **The browser build** has one thread and no tablebases. Code shared with it (`play.rs`, `clock.rs`) must stay WASM-safe: no threads, no file system, use `crate::clock::Instant`, not `std::time::Instant`.
@@ -101,14 +109,22 @@ Playing strength is the only measure that counts.
 | Controller v2: wider options, built on the learned weights | **−40 ± 17**. Its held-out cost was worse than the formula's. The code is in `git stash` on the author's `main` checkout. |
 | Most aggressive learned skip model | −105 |
 | 8 king buckets, warm-started from the 512 network, 85M positions (45M fresh Kaggle self-play), trained on a Kaggle T4 with keep-best | **+56 ± 19** (592 games, SPRT passed). A first try on 43M positions overfit after one epoch. |
+| 1024-wide network vs the 512 (fast games) | −70 ± 32 early, −29 ± 27 after more training; still behind |
+| Per-move search-worthiness ranker | −149 and −130; reduce/skip only: −72 ± 29. Retired |
+| Correction history (4 tables) | +2 ± 13 (1200 games), kept |
+| Hindsight depth adjustment | +4 ± 13 (1200 games), kept |
+| 1024 network vs Stockfish `UCI_Elo=3190`, 60+0.6 | **+134 ± 59** (60 games); −86 ± 49 at 200 ms |
+| vs full-strength Stockfish, 60+0.6 | 0 / 3 / 7 (10 games) |
 
-**The lesson:** learning from game results (nudged settings played against their opposites) worked. Predicting individual pruning decisions did not, because the signal is too noisy. The next big gain is expected from a stronger network, through more self-play generations or Lichess data, not from pruning tweaks.
+**The lessons:** learning from game results (nudged settings played against their opposites) worked. Predicting individual pruning decisions, or each move's depth, did not: the per-move signal is too noisy and deepening blew up the tree. The position-level search-worthiness model, labelled by deliberately deep searches, is the current bet, alongside a stronger network from more data. Stardust gains relative to its opponents as time grows, so long games are the measure.
 
 ## Open threads
 
-- **Lichess network:** `kaggle/lichess.ipynb` trains `stardust-lichess-1024.nnue` on Lichess evaluations. It has not been run yet. Test it against `nets/stardust.nnue` (600+ games) and install it only if it wins.
-- **Live site:** it still runs an older `web/stardust.wasm`, without the bucketed TT and prefetch speed-ups.
-- **Engine-list releases (CCRL and CEGT):** `.github/workflows/release.yml` builds Windows, Linux and macOS (AVX2 and fallback). Pushing tag `v1.0.0` publishes the release; do it after the stack beats `UCI_Elo=3190`.
-- **Iterated self-play:** play the best network → train a new one → match it → keep the winner, repeated on Kaggle with `kaggle/launch.py`. Generation 1 gave +56. Kaggle's free CPU notebooks make about 11M positions each in 11.5 hours, so run several at once; data, not GPU time, is the limit (a round trains in under an hour before held-out loss stops improving).
-- **Retune the pruning weights for the new network** (`scripts/tune.sh`); they were tuned on the old one.
-- **From PAPER.md:** repeat the key matches at 1000 ms per move, and try targeted verification of the leading root move.
+The issue tracker on GitHub lists open work with what "done" means. The main threads:
+
+- **Search-worthiness model:** labelling runs on Kaggle; each finished run triggers `worth-train`. Test each `.worth` with `scripts/quick.sh nets/stardust.nnue model.worth` at 60+0.6 and compare depth and nodes with `STARDUST_SEARCH_LOG`. Build it in only after it wins. Its head costs 20 to 25% speed (issue #11).
+- **Evaluator:** warm-started training stalls after one pass at the current learning rate (issue #12); retrain until the 1024 beats the 512 (issue #3), then grow the width as data allows.
+- **Data:** toward a billion positions from self-play and Stardust-scored Lichess games (issue #5).
+- **Time management** for long games (issue #2).
+- **Anchored rating** against CCRL-rated engines (issue #13) before announcing improvements.
+- **Live site:** it still runs an older `web/stardust.wasm`; rebuild only with the author's yes.
