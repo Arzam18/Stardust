@@ -21,7 +21,7 @@ const ICON = {
   custom: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/>',
 };
 const svg = key => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICON[key]}</svg>`;
-const THEMES = [['dither', 'Grain'], ['phosphor', 'Phosphor'], ['onebit', '1-bit'], ['news', 'News'], ['forest', 'Green'], ['walnut', 'Walnut'], ['ocean', 'Ocean']];
+const THEMES = [['onebit', '1-bit'], ['dither', 'Grain']];
 const SIDES = [['w', 'White'], ['r', 'Random'], ['b', 'Black']];
 const $ = id => document.getElementById(id);
 const load = (key, fallback) => {
@@ -973,7 +973,6 @@ $('navNew').onclick = () => $('setup').showModal();
 $('navSettings').onclick = () => $('settings').showModal();
 // Clicking outside a dialog closes it.
 document.querySelectorAll('dialog').forEach(d => d.addEventListener('click', e => { if (e.target === d) d.close(); }));
-$('navFlip').onclick = () => { flipped = !flipped; draw(); };
 $('navEval').onclick = () => toggle('eval');
 $('navSound').onclick = () => toggle('sound');
 $('rematch').onclick = () => { $('result').close(); newGame(game); };
