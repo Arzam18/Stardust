@@ -22,9 +22,16 @@
 
 /* Board themes. --dark-fill and --light-fill may carry a dither pattern. */
 [data-theme] { --light-fill: var(--light); --dark-fill: var(--dark); }
-/* Ink on paper: the board is drawn in two colours, with board-sized pixels. */
-[data-theme=onebit] { --light: #f1ede2; --dark: #151513; --mark: #151513;
-  --dark-fill: repeating-conic-gradient(#151513 0 25%, #f1ede2 0 50%) 0 0 / calc(2 * var(--px)) calc(2 * var(--px)); }
+/* Bitmap boards: each is two colours only, ink and paper. Dark squares are a
+   checker of the two in board-sized pixels; light squares are plain paper. */
+[data-theme=onebit] { --paper: #f1ede2; --ink: #151513; }
+[data-theme=green] { --paper: #e6ecc8; --ink: #2f5a22; }
+[data-theme=gameboy] { --paper: #c4cf9c; --ink: #1f3318; }
+[data-theme=walnut] { --paper: #f0dfc0; --ink: #5a3418; }
+[data-theme=ocean] { --paper: #e2ebf2; --ink: #1f4470; }
+[data-theme=rose] { --paper: #f4e3e0; --ink: #7a2434; }
+[data-theme]:not([data-theme=dither]) { --light: var(--paper); --dark: var(--ink); --mark: var(--ink);
+  --dark-fill: repeating-conic-gradient(var(--ink) 0 25%, var(--paper) 0 50%) 0 0 / calc(2 * var(--px)) calc(2 * var(--px)); }
 /* The same, in soft greys. */
 [data-theme=dither] { --light: #dcd8cc; --dark: #85817a; --mark: #151513;
   --light-fill: conic-gradient(from 90deg at var(--px) var(--px), #c9c5b8 0 25%, #0000 0) 0 0 / calc(2 * var(--px)) calc(2 * var(--px)), #dcd8cc;
@@ -126,7 +133,7 @@ main { width: max-content; min-height: calc(100vh - var(--header)); margin: 0 au
 .sq.over { box-shadow: inset 0 0 0 calc(var(--sq) * .06) rgba(255, 255, 255, .85); }
 .coord { position: absolute; font-size: clamp(9px, calc(var(--sq) * .17), 15px); line-height: 1; font-style: normal; font-weight: 800; color: var(--dark); }
 .dark .coord { color: var(--light); }
-[data-theme=onebit] .dark .coord { color: #f1ede2; background: #151513; padding: 1px 2px; }
+[data-theme]:not([data-theme=dither]) .dark .coord { color: var(--paper); background: var(--ink); padding: 1px 2px; }
 .coord.rank { left: 5%; top: 5%; } .coord.file { right: 5%; bottom: 5%; }
 .piece { position: absolute; left: 0; top: 0; width: 12.5%; height: 12.5%; transition: transform .17s var(--step); pointer-events: none; z-index: 2; }
 .piece .art { display: block; filter: drop-shadow(0 calc(var(--sq) * .03) 0 #0000004d); }
@@ -237,7 +244,7 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px;
 input[type=range]::-moz-range-thumb { width: 16px; height: 16px; background: var(--accent); border: 0; border-radius: 0; box-shadow: inset 0 -3px #0000004d; }
 input[type=range]:active::-webkit-slider-thumb { background: var(--hot); }
 #start { width: 100%; margin-top: 24px; }
-#themes { display: grid; grid-template-columns: repeat(2, 96px); justify-content: center; justify-items: center; row-gap: 16px; padding: 8px 0; }
+#themes { display: grid; grid-template-columns: repeat(4, 1fr); justify-items: center; row-gap: 16px; padding: 8px 0; }
 .swatch { width: 48px; height: 48px; background: var(--dark-fill, var(--dark)); clip-path: var(--notch); position: relative; transition: transform .15s steps(2); }
 .swatch::before { content: ""; position: absolute; inset: 0 50% 50% 0; background: var(--light-fill, var(--light)); }
 .swatch::after { content: ""; position: absolute; inset: 50% 0 0 50%; background: var(--light-fill, var(--light)); }
