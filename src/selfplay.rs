@@ -398,19 +398,6 @@ pub fn learn_pruning(o: &DataOptions, start: Pruning, rate: f32) -> std::io::Res
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn statistics_point_the_right_way() {
-        let even = Tally { pairs: [10, 20, 40, 20, 10], ..Default::default() };
-        assert!(even.elo().0.abs() < 1e-6 && even.llr(0.0, 10.0) < 0.0);
-        let better = Tally { pairs: [0, 100, 300, 300, 50], ..Default::default() };
-        assert!(better.elo().0 > 20.0 && better.llr(0.0, 10.0) > 2.9);
-    }
-}
-
 /// Scores positions from other games, such as human games from Lichess, with
 /// Stardust's own search. Reads `fen|result` lines (result for White: 0, 0.5
 /// or 1) from standard input and writes binary records like `gen-positions`:
@@ -457,4 +444,17 @@ pub fn score_games(o: &DataOptions) -> std::io::Result<()> {
     });
     println!("{} positions", done.load(Ordering::Relaxed));
     out.into_inner().unwrap().flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn statistics_point_the_right_way() {
+        let even = Tally { pairs: [10, 20, 40, 20, 10], ..Default::default() };
+        assert!(even.elo().0.abs() < 1e-6 && even.llr(0.0, 10.0) < 0.0);
+        let better = Tally { pairs: [0, 100, 300, 300, 50], ..Default::default() };
+        assert!(better.elo().0 > 20.0 && better.llr(0.0, 10.0) > 2.9);
+    }
 }
