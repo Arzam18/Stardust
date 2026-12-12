@@ -26,7 +26,9 @@ function boot() {
       status.hidden = true
       canvas.focus({ preventScroll: true })
     })
-  }, config).start()
+  }, config)
+    .setSplashImage(status.querySelector('img').src)
+    .start({ hasCustomCSS: true })
 }
 
 const progress = document.querySelector('progress')
