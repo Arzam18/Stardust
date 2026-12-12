@@ -36,7 +36,9 @@ To run the notebook manually, upload `kaggle/games.ipynb`, choose **Accelerator:
 None**, turn **Internet** on, choose the `SEED` in the first code cell, and
 select **Save Version → Save & Run All**. Use a new seed for a different month.
 
-## Train the search-worthiness model
+## Train the search-worthiness model (first priority)
+
+This model is the project's main lever: worthy positions are never pruned and dead ones are searched shallower, so its value is the depth it buys. It gets most of the CPU (4 of Kaggle's 5 slots label for it).
 
 The worth model predicts which shallow searches are likely to miss large
 improvements over their initial score. This is a separate model and label
