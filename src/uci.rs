@@ -1,6 +1,5 @@
 //! UCI protocol front end.
 use crate::board::Board;
-use crate::controller::Controller;
 use crate::eval::Evaluator;
 use crate::nnue::Network;
 use crate::pruning::Pruning;
@@ -74,8 +73,6 @@ pub fn run() {
                 say("option name Ponder type check default false");
                 say("option name UCI_Chess960 type check default false");
                 say("option name EvalFile type string default <empty>");
-                say("option name ControllerFile type string default <empty>");
-                say("option name RankerFile type string default <empty>");
                 say("option name WorthFile type string default <empty>");
                 say("option name PruningFile type string default <empty>");
                 say("option name SyzygyPath type string default <empty>");
@@ -149,27 +146,11 @@ impl Uci {
                 path => Pruning::load(path),
             }
             .map(|p| s.pruning = p),
-            "controllerfile" if unset => {
-                s.controller = None;
-                Ok(())
-            }
             "worthfile" if unset || value.eq_ignore_ascii_case("none") => {
                 s.worth = None;
                 Ok(())
             }
             "worthfile" => crate::worth::Worth::load(value).map(|w| s.worth = Some(Arc::new(w))),
-            "rankerfile" if unset => {
-                s.ranker = crate::ranker::Ranker::builtin();
-                Ok(())
-            }
-            "rankerfile" if value.eq_ignore_ascii_case("none") => {
-                s.ranker = None;
-                Ok(())
-            }
-            "rankerfile" => {
-                crate::ranker::Ranker::load(value).map(|r| s.ranker = Some(Arc::new(r)))
-            }
-            "controllerfile" => Controller::load(value).map(|c| s.controller = Some(Arc::new(c))),
             "syzygypath" => crate::syzygy::init(if unset { "" } else { value }).map(|n| {
                 if n > 0 {
                     say(&format!("info string tablebases loaded, up to {n} pieces"));

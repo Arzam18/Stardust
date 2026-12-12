@@ -7,7 +7,7 @@ Humans and AI agents are both welcome. Start with [AGENTS.md](AGENTS.md), which 
 - **Speed:** profile `stardust bench` and make the hot paths faster
 - **Training data:** run self-play on Kaggle ([TRAINING.md](TRAINING.md))
 - **The evaluation network:** more training and better settings in `kaggle/train_gpu.py`
-- **The search-worthiness network:** better features, labels or training in `src/ranker.rs`
+- **The search-worthiness network:** better features, labels or training in `src/worth.rs` and `kaggle/train_worth.py`
 - **Time management:** smarter use of the clock in `src/search.rs`
 - **Tests:** more coverage for search and the web server
 - **Website:** features and polish in `web/`

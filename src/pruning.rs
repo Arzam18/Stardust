@@ -3,9 +3,42 @@
 //!
 //! The weights change the hand-written rules, which all zeros leave alone.
 //! They are learned from game results, in `selfplay::learn_pruning`.
-use crate::controller::Context;
-
 pub const WEIGHTS: usize = 41;
+
+/// What the search knows about a move just before searching it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Context {
+    pub depth: i32,
+    pub index: usize,
+    pub pv: bool,
+    pub cut_node: bool,
+    pub improving: bool,
+    pub quiet: bool,
+    pub gives_check: bool,
+    pub in_check: bool,
+    pub killer: bool,
+    pub tt_move: bool,
+    pub tt_capture: bool,
+    pub good_see: bool,
+    pub history: i32,
+    /// Static evaluation minus alpha.
+    pub margin: i32,
+    pub uncertainty: i32,
+}
+
+impl Context {
+    /// Hand-written reduction, in plies.
+    pub fn baseline(&self) -> f32 {
+        let base = 0.6 + (self.depth as f32).ln() * (self.index as f32 + 1.0).ln() / 2.3;
+        let mut r = base - self.history as f32 / 10_000.0;
+        r += if self.cut_node { 0.8 } else { 0.0 };
+        r -= if self.pv { 1.0 } else { 0.0 };
+        r -= if self.improving { 0.5 } else { 0.0 };
+        r -= if self.killer { 0.8 } else { 0.0 };
+        r -= if self.gives_check || self.in_check { 0.8 } else { 0.0 };
+        r
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pruning(pub [f32; WEIGHTS]);

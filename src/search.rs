@@ -1,11 +1,9 @@
 //! Iterative-deepening principal variation search.
 use crate::board::Board;
 use crate::clock::Instant;
-use crate::controller::{self, Context, Controller, Sample};
 use crate::eval::{Eval, Evaluator, MAX_EVAL};
 use crate::nnue::{Accumulator, RefreshCache};
-use crate::pruning::Pruning;
-use crate::ranker::{self, Ranker};
+use crate::pruning::{Context, Pruning};
 use crate::tt::{Bound, Table};
 use crate::types::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,17 +63,6 @@ pub struct Report {
     pub hashfull: usize,
 }
 
-/// Collects training data for the controller.
-pub struct Recorder {
-    pub samples: Vec<Sample>,
-    pub rng: Rng,
-    /// One in this many decisions is checked with a full-depth search.
-    pub rate: usize,
-    /// Label moves for the ranker instead: `work` is 1 for a valuable move,
-    /// `missed` how far past the margin it scored, in pawns.
-    pub ranks: bool,
-}
-
 /// Entries in each thread's evaluation cache (a power of two).
 const EVAL_CACHE: usize = 1 << 16;
 
@@ -84,12 +71,9 @@ pub struct Searcher {
     /// Extra searchers that share the table, one per extra thread.
     helpers: Vec<Searcher>,
     pub evaluator: Evaluator,
-    pub controller: Option<Arc<Controller>>,
     pub pruning: Pruning,
     /// The search-worthiness model: positions it calls worthy are never pruned.
     pub worth: Option<Arc<crate::worth::Worth>>,
-    pub ranker: Option<Arc<Ranker>>,
-    pub recorder: Option<Recorder>,
     pub stop: Arc<AtomicBool>,
     /// Set while thinking on the opponent's time: time limits wait until it clears.
     pub ponder: Arc<AtomicBool>,
@@ -126,7 +110,6 @@ pub struct Searcher {
     nodes: u64,
     seldepth: usize,
     aborted: bool,
-    shadow: bool,
     /// Raw evaluations by position hash; see `evaluate`.
     eval_cache: Vec<(u64, Eval)>,
     /// The network the cached scores came from (0 for the classic evaluation).
@@ -166,13 +149,10 @@ impl Searcher {
             tt: Arc::new(Table::new(hash_mb)),
             helpers: Vec::new(),
             evaluator,
-            controller: None,
             pruning: Pruning::builtin(),
-            ranker: crate::ranker::Ranker::builtin(),
             worth: None,
             eval_cache: vec![(0, Eval { score: 0, uncertainty: 0 }); EVAL_CACHE],
             cache_owner: usize::MAX,
-            recorder: None,
             stop: Arc::new(AtomicBool::new(false)),
             ponder: Arc::new(AtomicBool::new(false)),
             pondering: false,
@@ -200,7 +180,6 @@ impl Searcher {
             nodes: 0,
             seldepth: 0,
             aborted: false,
-            shadow: false,
         }
     }
 
@@ -266,8 +245,6 @@ impl Searcher {
         let report = std::thread::scope(|scope| {
             for h in &mut helpers {
                 h.evaluator = self.evaluator.clone();
-                h.controller = self.controller.clone();
-                h.ranker = self.ranker.clone();
                 h.worth = self.worth.clone();
                 h.pruning = self.pruning;
                 h.stop = done.clone();
@@ -856,7 +833,6 @@ impl Searcher {
                 s = -self.negamax(&next, -beta, -alpha, new_depth, ply + 1, !pv_node && !cut_node);
             } else {
                 let mut r = 0;
-                let mut skip = false;
                 let good_see = quiet || board.see_ge(m, 0);
                 if depth >= 3 && index >= 2 && (quiet || !good_see) {
                     let ctx = Context {
@@ -876,26 +852,7 @@ impl Searcher {
                         margin: eval.score - alpha,
                         uncertainty: eval.uncertainty,
                     };
-                    self.record(&ctx, &next, alpha, new_depth, ply);
-                    r = match &self.controller {
-                        Some(c) if depth >= controller::MIN_DEPTH => c.reduction(&ctx),
-                        _ => self.pruning.reduction(&ctx),
-                    };
-                    let mut lowest = 0;
-                    if let Some(k) = &self.ranker {
-                        if depth >= ranker::MIN_DEPTH {
-                            match k.decide(&ctx, r) {
-                                Some(x) => (r, lowest) = (x, -1),
-                                None => skip = true,
-                            }
-                        }
-                    }
-                    r = r.clamp(lowest, (new_depth - 1).max(lowest));
-                }
-                if skip {
-                    self.keys.pop();
-                    index += 1;
-                    continue;
+                    r = self.pruning.reduction(&ctx).clamp(0, (new_depth - 1).max(0));
                 }
                 self.reductions[ply + 1] = r.max(0);
                 s = -self.negamax(&next, -alpha - 1, -alpha, new_depth - r, ply + 1, true);
@@ -961,69 +918,10 @@ impl Searcher {
             Bound::Upper => best < static_score,
             _ => true,
         };
-        if !in_check && quiet_best && useful && !is_mate(best) && !self.shadow {
+        if !in_check && quiet_best && useful && !is_mate(best) {
             self.correct(board, ply, best - static_score, depth);
         }
         best
-    }
-
-    /// Occasionally searches a move to full depth to learn what it was worth.
-    /// Tries one reduction, picked at random, then the full search. Trying
-    /// several would let each profit from what the last left in the table.
-    fn record(&mut self, ctx: &Context, next: &Board, alpha: i32, depth: i32, ply: usize) {
-        if self.shadow || ctx.depth < controller::MIN_DEPTH || is_mate(alpha) {
-            return;
-        }
-        let Some(rec) = &mut self.recorder else { return };
-        if rec.rng.below(rec.rate) != 0 {
-            return;
-        }
-        if rec.ranks {
-            // A deeper reference search, just below alpha.
-            let target = alpha - ranker::MARGIN;
-            self.shadow = true;
-            let start = self.nodes;
-            let s =
-                -self.negamax(next, -target - 1, -target, depth + ranker::DEEPER, ply + 1, true);
-            self.shadow = false;
-            if self.aborted {
-                return;
-            }
-            let valuable = (s > target) as u8 as f32;
-            let past = ((s - target) as f32 / 100.0).clamp(-3.0, 3.0);
-            let size = (self.nodes - start) as f32;
-            let sample =
-                Sample { features: ctx.features(), option: 0, work: valuable, missed: past, size };
-            self.recorder.as_mut().expect("recorder is set").samples.push(sample);
-            return;
-        }
-        let option = rec.rng.below(controller::OPTIONS.len());
-        let r = (ctx.baseline() as i32 + controller::OPTIONS[option]).clamp(0, depth - 1);
-        self.shadow = true;
-        let start = self.nodes;
-        let mut reduced = None;
-        if r > 0 {
-            reduced = Some(-self.negamax(next, -alpha - 1, -alpha, depth - r, ply + 1, true));
-        }
-        let middle = self.nodes;
-        // The search that follows a reduction, or that replaces one.
-        let cut = if r > 0 { !ctx.cut_node } else { true };
-        let s = -self.negamax(next, -alpha - 1, -alpha, depth, ply + 1, cut);
-        self.shadow = false;
-        if self.aborted {
-            return;
-        }
-        let full = (self.nodes - middle).max(1) as f32;
-        let tried = (middle - start) as f32 / full;
-        let (work, missed) = match reduced {
-            None => (1.0, 0.0),
-            Some(x) if x > alpha => (1.0 + tried, 0.0),
-            Some(_) if s > alpha => (tried, ((s - alpha) as f32 / 100.0).min(3.0)),
-            Some(_) => (tried, 0.0),
-        };
-        let work = work.min(4.0);
-        let sample = Sample { features: ctx.features(), option, work, missed, size: full };
-        self.recorder.as_mut().expect("recorder is set").samples.push(sample);
     }
 
     /// Rewards the capture that caused a cutoff, if any, and penalises the

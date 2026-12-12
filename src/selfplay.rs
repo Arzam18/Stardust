@@ -1,15 +1,14 @@
 //! Engine-vs-engine games: training data and strength measurement.
 use crate::board::Board;
-use crate::controller::{Controller, Sample, INPUTS};
 use crate::eval::Evaluator;
 use crate::pruning::{Pruning, WEIGHTS};
-use crate::search::{is_mate, Limits, Recorder, Searcher};
+use crate::search::{is_mate, Limits, Searcher};
 use crate::syzygy::Wdl;
 use crate::types::*;
 use std::fs::OpenOptions;
 use std::io::{BufWriter, Write};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 /// A position after a few random moves that is neither over nor lopsided.
 pub fn random_opening(rng: &mut Rng, check: &mut Searcher, limit: i32) -> Board {
@@ -197,45 +196,13 @@ pub fn generate_positions(o: &DataOptions) -> std::io::Result<()> {
     )
 }
 
-/// Writes controller samples: the features, the option tried, the work it took
-/// what it missed and the size of the full search, as f32.
-/// With `ranks`, writes ranker labels in the same layout instead (see `Recorder`).
-pub fn generate_decisions(o: &DataOptions, rate: usize, ranks: bool) -> std::io::Result<()> {
-    data_games(
-        o,
-        |seed| {
-            let mut s = Searcher::new(8, o.evaluator.clone());
-            s.recorder = Some(Recorder { samples: Vec::new(), rng: Rng(seed), rate, ranks });
-            s
-        },
-        |out, s, _, _| {
-            let samples = std::mem::take(&mut s.recorder.as_mut().expect("recorder").samples);
-            for Sample { features, option, work, missed, size } in &samples {
-                for x in features.iter().chain([&(*option as f32), work, missed, size]) {
-                    out.write_all(&x.to_le_bytes())?;
-                }
-            }
-            out.flush()?;
-            Ok(samples.len())
-        },
-        open(&o.output)?,
-    )
-}
-
-pub const SAMPLE_BYTES: usize = (INPUTS + 4) * 4;
-
 pub struct Player {
     pub evaluator: Evaluator,
-    pub controller: Option<Arc<Controller>>,
-    pub ranker: Option<Arc<crate::ranker::Ranker>>,
 }
 
 impl Player {
     fn searcher(&self) -> Searcher {
-        let mut s = Searcher::new(16, self.evaluator.clone());
-        s.controller = self.controller.clone();
-        s.ranker = self.ranker.clone();
-        s
+        Searcher::new(16, self.evaluator.clone())
     }
 }
 

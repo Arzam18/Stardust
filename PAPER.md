@@ -7,7 +7,7 @@
 Stardust is built from two learned models working together.
 
 - **The evaluation network** (NNUE) scores a position. It has 1024 neurons per side, 8 king buckets, 8 output buckets and squared clipped ReLU activations, and it has two outputs: the score and an estimate of its own error. It is trained only on positions that Stardust itself scored: positions from its own self-play games, and positions from human games on Lichess, each searched by Stardust. No other engine's evaluations are used.
-- **The search-worthiness network** decides, for one position at a time, whether more search could still find something the static score misses, such as a hidden sacrifice or defence. It is a network about half the evaluator's size: its own input layer (512 neurons per side, updated incrementally as moves are made) followed by two hidden layers of 32 and one output. Its input layer starts as a copy of the evaluator's most important neurons, so it begins from what the evaluator knows and learns its own patterns from far fewer labels. It learns from positions searched deliberately deep: a position is worth searching when the deep score beats the static score by a wide margin. It starts out strict, only stopping pruning where it sees hidden resources, and is allowed to prune more as its data grows.
+- **The search-worthiness network** decides, for one position at a time, whether more search could still find something a short search misses, such as a hidden sacrifice or defence. It is a network about half the evaluator's size: its own input layer (512 neurons per side, updated incrementally as moves are made) followed by two hidden layers of 32 and one output. Its input layer starts as a copy of the evaluator's most important neurons, so it begins from what the evaluator knows and learns its own patterns from far fewer labels. It learns from positions searched deliberately deep: a position is worth searching when a deep search finds much more than a short one. It starts out strict, only stopping pruning where it sees hidden resources, and is allowed to prune more as its data grows.
 
 Both run inside a principal variation search whose pruning settings are themselves learned from game results. The goal is to beat Stockfish at its 3190 Elo setting and then enter the public rating lists.
 
@@ -61,7 +61,7 @@ The first three designs learned from decisions sampled during self-play. At a ra
 
 ![The earlier controller maps 15 search features to work and severity estimates for four depth adjustments, then retries a promising reduced search.](assets/paper/pilot.png)
 
-*Figure 2. The first design, a 15 → 16 → 8 network that adjusts the reduction formula by −1 to +2 plies. It is still available as the `ControllerFile` option.*
+*Figure 2. The first design, a 15 → 16 → 8 network that adjusts the reduction formula by −1 to +2 plies. It never beat the formula and was removed.*
 
 Changing the reduction shows the trade-off these models were asked to manage:
 
@@ -138,7 +138,7 @@ target/release/stardust learn-pruning --out p.prune --games 30000 --nodes 6000 -
 target/release/stardust versus --a target/release/stardust --a-options PruningFile=p.prune --b target/release/stardust --b-options PruningFile=rules --movetime 50 --pairs 300 --threads 4 --elo0 0 --elo1 0
 ```
 
-`PruningFile=rules` gives the hand-written settings. `gen-decisions` and `train-controller` reproduce the first design.
+`PruningFile=rules` gives the hand-written settings. The controller and ranker code was removed; it is in the git history.
 
 ## 6. Proposals not yet tested
 
@@ -186,9 +186,9 @@ More threads or a faster network multiply nodes by 10 to 60, worth 3 to 6 plies.
 
 **First result.** Trained on 12.8 million labelled moves (8.9% valuable), the ranker separated moves well on held-out data: reducing by two or more plies would have touched 31% of useless moves and 1.6% of valuable ones. Yet it lost 149 and 130 Elo in two check matches. At a fixed depth the tree was three times larger: about 9% of moves are valuable, so many moves had a high enough probability to be searched a ply deeper, and depth grew everywhere. Allowed only to reduce or skip, the tree returned to normal size.
 
-**A position-level model.** The design that replaced it asks one strict question per position: does a deliberately deep search find much more here than the static score? Self-play positions are each searched to depth 16 from an empty table (`gen-worth`); a position is *worthy* when the deep score beats the static score by 100 centipawns. That is exactly the case where pruning on the static score throws away a sacrifice or a hidden defence. The first version was a tiny head (2 × 1024 → 8 → 1) on the evaluator's frozen accumulator. The current one is about half the evaluator's size: its own input layer (512 neurons per side, initialised from the evaluator's most important neurons and fine-tuned) followed by 32 → 32 → 1. It gives three verdicts. A worthy position (threshold set to catch 90% of worthy positions) has nothing pruned. A dead one (threshold set so at most 1% of positions whose score a deep search moves by 50 centipawns, either way, fall under it) is searched one or two plies shallower, which is how it buys depth with fewer nodes. Everything else is searched normally.
+**A position-level model.** The design that replaced it asks one strict question per position: does a deliberately deep search find much more here than a short one? Self-play positions are each searched to depth 6 and then to depth 16, each from an empty table (`gen-worth`); a position is *worthy* when the deep score beats the short score by 100 centipawns. Comparing with a short search rather than the static score matters: the static score differs from a depth-16 search by 100 cp in about a third of positions, mostly for reasons any search finds at once, so those labels told the model almost every position was worthy. Against a depth-6 search about 12% are, which is exactly the case where pruning throws away a sacrifice or a hidden defence. The first version was a tiny head (2 × 1024 → 8 → 1) on the evaluator's frozen accumulator. The current one is about half the evaluator's size: its own input layer (512 neurons per side, initialised from the evaluator's most important neurons and fine-tuned) followed by 32 → 32 → 1. It gives three verdicts. A worthy position (threshold set to catch 90% of worthy positions) has nothing pruned. A dead one (threshold set so at most 1% of positions whose score a deep search moves by 50 centipawns, either way, fall under it) is searched one or two plies shallower, which is how it buys depth with fewer nodes. Everything else is searched normally.
 
-**Where it runs.** At a node that is not on the principal variation, not in check, no deeper than 8 plies and whose static score is at or below alpha, the search would normally consider pruning. It first asks the network. If the position is worthy, none of the pruning rules may cut there, so a sacrifice the static score cannot see is still searched. The per-move ranker remains in the code as an option (`RankerFile`) but is not part of the stack.
+**Where it runs.** At a node that is not on the principal variation, not in check, no deeper than 8 plies and whose static score is at or below alpha, the search would normally consider pruning. It first asks the network. If the position is worthy, none of the pruning rules may cut there, so a sacrifice the static score cannot see is still searched.
 
 ## 9. Ideas from other games
 

@@ -4,9 +4,8 @@
     python3 kaggle/launch.py gen    SEED...      # start one self-play notebook per seed (CPU)
     python3 kaggle/launch.py games  SEED...      # score a month of Lichess games with Stardust (CPU)
     python3 kaggle/launch.py tune                # retune the 41 search settings (CPU)
-    python3 kaggle/launch.py ranker [SEED...]    # label moves and train the move ranker
-    python3 kaggle/launch.py worth  [SEED...]    # deep-search labels, then the search-worthiness model
-    python3 kaggle/launch.py worth-train         # one model on the labels of every finished worth run
+    python3 kaggle/launch.py worth  [SEED...]    # search-worthiness labels: depth 16 against depth 6 (CPU)
+    python3 kaggle/launch.py worth-train         # one model on the labels of every finished worth run (GPU)
     python3 kaggle/launch.py train  [HOURS]      # train on the dataset and every finished
                                                  # self-play notebook (GPU)
     python3 kaggle/launch.py status              # what is running
@@ -102,11 +101,7 @@ elif what == "worth":
 elif what == "worth-train":
     # One model from the labels of every finished worth notebook.
     done = [k for k in mine("stardust-worth-") if not k.endswith("-train") and "COMPLETE" in kaggle("kernels", "status", k)]
-    push("stardust-worth-train", "stardust-worth-train", notebook("worth-train.ipynb", {}), gpu=False, kernels=done)
-elif what == "ranker":
-    for seed in sys.argv[2:] or ["1"]:
-        push(f"stardust-ranker-{seed}", f"stardust-ranker-{seed}",
-             notebook("ranker.ipynb", {"SEED": int(seed)}), gpu=False)
+    push("stardust-worth-train", "stardust-worth-train", notebook("worth-train.ipynb", {}), gpu=True, kernels=done)
 elif what == "train":
     # Continues the installed network on all the data so far.
     hours = float(sys.argv[2]) if len(sys.argv) > 2 else 3.0

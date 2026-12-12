@@ -1,6 +1,5 @@
 use stardust::arena::{self, Arena, Limit, Spec, VersusOptions};
 use stardust::board::{Board, START_FEN};
-use stardust::controller::Controller;
 use stardust::eval::Evaluator;
 use stardust::movegen::perft;
 use stardust::nnue::Network;
@@ -14,7 +13,7 @@ use std::time::Instant;
 
 const USAGE: &str = "usage: stardust [command] [--option value ...]
   uci                 talk to a chess GUI (default)
-  serve               play in a browser: --port --net --controller --threads
+  serve               play in a browser: --port --net --threads
                       --engines path,path (extra Arena opponents)
   bench               fixed search benchmark
   perft <depth> [fen] count legal move sequences
@@ -23,17 +22,14 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   score-games         score fen|result lines from standard input with Stardust's search:
                       --out --nodes --threads --net (quiet positions, binary)
   convert             text positions to binary: --data (- for standard input) --out
-  gen-decisions       controller data: as above, plus --rate
-  gen-ranks           ranker labels from deeper searches: as gen-decisions
   worth-eval          search-worthiness probability of --fen with --worth
   gen-worth           search-worthiness labels: --out --count --depth --shallow --seed --threads --net
   train-nnue          --data --out --hidden --epochs --threads --kings flat|buckets
   nnue-loss           loss of --net on the first --count positions of --data (.bin)
   learn-pruning       as gen-positions, plus --rate; --games counts pairs
-  train-controller    --data --out --epochs --threads --penalty
                       (--net classic is the hand-written evaluation)
   match               --pairs --movetime (ms) or --nodes --threads --seed --elo0 --elo1
-                      --a-net --a-controller --a-ranker --b-net --b-controller --b-ranker
+                      --a-net --b-net
   versus              two UCI programs: --a --a-options --b --b-options, rest as above;
                       --tc 10+0.1 plays with clocks instead; --pgn FILE saves the games
                       (options look like Threads=1,UCI_Elo=2000)";
@@ -91,14 +87,7 @@ impl Options {
         }
     }
     fn player(&self, name: &str) -> Result<Player, String> {
-        let controller = self.0.get(&format!("{name}-controller"));
-        let ranker = self.0.get(&format!("{name}-ranker"));
-        let ranker = ranker.map(|p| stardust::ranker::Ranker::load(p)).transpose()?;
-        Ok(Player {
-            ranker: ranker.map(Arc::new),
-            evaluator: self.evaluator(&format!("{name}-net"))?,
-            controller: controller.map(|p| Controller::load(p).map(Arc::new)).transpose()?,
-        })
+        Ok(Player { evaluator: self.evaluator(&format!("{name}-net"))? })
     }
 }
 
@@ -121,13 +110,7 @@ fn run(cmd: &str, o: &Options) -> CliResult {
     match cmd {
         "serve" => {
             let evaluator = o.evaluator("net")?;
-            let controller = o.0.get("controller").map(|p| Controller::load(p).map(Arc::new));
-            let controller = controller.transpose()?;
-            let build = move || {
-                let mut s = Searcher::new(64, evaluator.clone());
-                s.controller = controller.clone();
-                s
-            };
+            let build = move || Searcher::new(64, evaluator.clone());
             let mut player = build();
             player.set_threads(threads);
             let extra: Vec<String> = o
@@ -145,11 +128,6 @@ fn run(cmd: &str, o: &Options) -> CliResult {
         "score-games" => selfplay::score_games(&data("scored.bin")?).map_err(|e| e.to_string()),
         "convert" => {
             train::convert(&o.text("data", "positions.txt"), &o.text("out", "positions.bin"))
-        }
-        "gen-decisions" => {
-            let rate = o.get("rate", 64usize)?.max(1);
-            selfplay::generate_decisions(&data("decisions.bin")?, rate, false)
-                .map_err(|e| e.to_string())
         }
         "gen-worth" => stardust::worth::generate(
             &o.text("out", "worth.bin"),
@@ -173,10 +151,6 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             let p = w.probability(&acc, &board);
             println!("{p:.6} {:?}", w.judge(p));
             Ok(())
-        }
-        "gen-ranks" => {
-            let rate = o.get("rate", 16usize)?.max(1);
-            selfplay::generate_decisions(&data("ranks.bin")?, rate, true).map_err(|e| e.to_string())
         }
         "learn-pruning" => {
             let rate = o.get("rate", 0.008)?;
@@ -206,13 +180,6 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             println!("loss {loss:.5}");
             Ok(())
         }
-        "train-controller" => train::train_controller(
-            &o.text("data", "decisions.bin"),
-            &o.text("out", "stardust.ctrl"),
-            o.get("epochs", 10)?,
-            threads,
-            o.get("penalty", 1000.0)?,
-        ),
         "versus" => {
             let spec = |name: &str| {
                 let options = o.text(&format!("{name}-options"), "");
