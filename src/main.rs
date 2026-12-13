@@ -292,27 +292,24 @@ fn run_epd(_cmd: &str, o: &Options) -> CliResult {
             continue;
         }
 
+        // EPD: four FEN fields (optionally the two move counters), then operations
+        // separated by semicolons, such as `bm Nf3 Nc3; id "WAC.001";`.
         let tokens: Vec<&str> = line.split_whitespace().collect();
-        // FEN is first 6 tokens
-        if tokens.len() < 6 {
-            println!("skipping line with fewer than 6 tokens");
+        if tokens.len() < 4 {
+            println!("skipping line with fewer than 4 fields");
             continue;
         }
-        let fen = tokens[..6].join(" ");
-        let ops = &tokens[6..];
+        let counters = tokens.len() >= 6 && tokens[4..6].iter().all(|t| t.parse::<u32>().is_ok());
+        let fields = if counters { 6 } else { 4 };
+        let fen = if counters { tokens[..6].join(" ") } else { tokens[..4].join(" ") + " 0 1" };
         let board = Board::from_fen(&fen)?;
-
-        // Parse operations: bm <move>
-        let mut ep_bm: Option<String> = None;
-        let mut i = 0;
-        while i + 1 < ops.len() {
-            let key = ops[i];
-            let value = ops[i + 1];
-            if key == "bm" {
-                ep_bm = Some(value.to_string());
-            }
-            i += 2;
-        }
+        let ops = tokens[fields..].join(" ");
+        let best_moves: Vec<String> = ops
+            .split(';')
+            .filter_map(|op| op.trim().strip_prefix("bm "))
+            .flat_map(|m| m.split_whitespace().map(str::to_string).collect::<Vec<_>>())
+            .collect();
+        let ep_bm = (!best_moves.is_empty()).then(|| best_moves.join(" "));
 
         // Set up searcher
         let mut searcher = Searcher::new(64, evaluator.clone());
@@ -329,18 +326,10 @@ fn run_epd(_cmd: &str, o: &Options) -> CliResult {
         let best_move_san = game::san(&board, report.best);
 
         // Check if best move matches bm
-        let mut passed = false;
-        if let Some(ref bm) = ep_bm {
-            // Compare SAN
-            if best_move_san == *bm {
-                passed = true;
-            } else {
-                // Try UCI comparison as fallback
-                if best_move_uci == *bm {
-                    passed = true;
-                }
-            }
-        }
+        // SAN may carry a check mark the suite leaves out, or the other way round.
+        let plain = |m: &str| m.trim_end_matches(['+', '#', '!', '?']).to_string();
+        let passed =
+            best_moves.iter().any(|bm| plain(bm) == plain(&best_move_san) || *bm == best_move_uci);
 
         total += 1;
         if passed {
