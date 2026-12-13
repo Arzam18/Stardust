@@ -6,6 +6,7 @@ const bios = 'https://emularity-bios.ux-b.archive.org/'
 const disks = 'https://cors.archive.org/cors/'
 const systemDisk = disks + 'mac_MacOS_6.0.8/MacOS_6.0.8_System_Startup.img'
 const gameDisk = disks + 'BattleChessMacintosh/BattleChess.img'
+const poster = document.querySelector('#poster')
 const loader = document.querySelector('#loader')
 const status = document.querySelector('#boot-status')
 const progress = document.querySelector('#boot-progress')
@@ -28,7 +29,7 @@ function advance(next) {
   stage = next
   status.textContent = stages[stage]
   progress.setAttribute('aria-valuenow', stage)
-  progress.style.setProperty('--loaded', `${stage * 100 / (stages.length - 1)}%`)
+  progress.style.setProperty('--loaded', stage / (stages.length - 1))
 }
 
 // Emularity stores mounted files in IndexedDB. Only warm the disk requests
@@ -65,7 +66,7 @@ const monitor = new MutationObserver(() => {
 function failed() {
   clearTimeout(downloadTimeout)
   monitor.disconnect()
-  document.querySelector('#boot-meter').hidden = true
+  loader.hidden = true
   archiveError.hidden = false
 }
 
@@ -88,7 +89,7 @@ function boot() {
     clearTimeout(downloadTimeout)
     monitor.disconnect()
     archiveError.hidden = true
-    document.querySelector('#boot-meter').hidden = false
+    loader.hidden = false
     advance(2)
     try {
       if (await launch()) advance(6)
@@ -97,94 +98,17 @@ function boot() {
       console.warn('Automatic launch ended:', error)
     }
     // If the game layout changes, let visitors finish opening it in Finder.
-    const shouldFocus = document.activeElement === document.body || loader.contains(document.activeElement)
-    screen.removeAttribute('aria-hidden')
-    loader.hidden = true
+    poster.hidden = true
+    screen.setAttribute('aria-busy', 'false')
+    setTimeout(() => { loader.hidden = true }, stage === 6 ? 500 : 0)
     canvas.tabIndex = 0
-    if (shouldFocus) canvas.focus({ preventScroll: true })
+    if (document.activeElement === document.body) canvas.focus({ preventScroll: true })
   }, config)
     .setSplashImage('data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=')
     .start({ hasCustomCSS: true })
 }
 
-function startPuzzle() {
-  const puzzle = document.querySelector('#knight-puzzle')
-  const board = document.querySelector('#knight-board')
-  const feedback = document.querySelector('#puzzle-status')
-  const reset = document.querySelector('#puzzle-reset')
-  const size = 5
-  const start = 12
-  const goals = [10, 0, 24, 4, 20]
-  const squares = []
-  let round = 0
-  let knight = start
-  let moves = 0
-
-  function draw() {
-    const goal = goals[round]
-    squares.forEach((square, index) => {
-      const coordinate = String.fromCharCode(97 + index % size) + (size - Math.floor(index / size))
-      square.firstChild.textContent = index === knight ? '♞' : index === goal ? '◆' : ''
-      square.toggleAttribute('data-goal', index === goal)
-      square.setAttribute('aria-label', coordinate + (index === knight ? ', knight' : '') + (index === goal ? ', goal' : ''))
-    })
-  }
-
-  function jump(index) {
-    if (knight === goals[round]) return
-    const dx = Math.abs(index % size - knight % size)
-    const dy = Math.abs(Math.floor(index / size) - Math.floor(knight / size))
-    if (dx * dy !== 2) {
-      feedback.textContent = 'The knight jumps two squares, then one sideways.'
-      return
-    }
-    knight = index
-    moves++
-    if (knight === goals[round]) {
-      feedback.textContent = `Solved in ${moves} ${moves === 1 ? 'move' : 'moves'}.`
-      reset.textContent = 'Next puzzle'
-    } else {
-      feedback.textContent = `${moves} ${moves === 1 ? 'move' : 'moves'}. Jump to the diamond.`
-    }
-    draw()
-  }
-
-  for (let index = 0; index < size * size; index++) {
-    const square = document.createElement('button')
-    square.type = 'button'
-    square.tabIndex = index === start ? 0 : -1
-    square.addEventListener('focus', () => {
-      board.querySelector('[tabindex="0"]').tabIndex = -1
-      square.tabIndex = 0
-    })
-    square.addEventListener('keydown', event => {
-      const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -size, ArrowDown: size }[event.key]
-      if (offset === undefined) return
-      event.preventDefault()
-      event.stopPropagation()
-      const next = index + offset
-      if (Math.abs(offset) === 1 && Math.floor(next / size) !== Math.floor(index / size)) return
-      squares[next]?.focus()
-    })
-    square.append(document.createElement('span'))
-    square.addEventListener('click', () => jump(index))
-    squares.push(square)
-    board.append(square)
-  }
-  reset.addEventListener('click', () => {
-    if (knight === goals[round]) round = (round + 1) % goals.length
-    knight = start
-    moves = 0
-    feedback.textContent = 'Jump to the diamond in as few moves as you can.'
-    reset.textContent = 'Reset puzzle'
-    draw()
-  })
-  draw()
-  puzzle.hidden = false
-}
-
 preloadDisks()
-startPuzzle()
 Promise.all([
   loadScript('https://archive.org/services/emularity/engine/browserfs.min.js'),
   loadScript('https://emularity-config.ux-b.archive.org/loader.js'),
@@ -239,6 +163,8 @@ async function launch() {
     for (let poll = 0; poll < 320; poll++) {
       await wait(100)
       const menu = whiteFraction(215, 2, 110, 15)
+      // Swap the cover for the first visible frame without resizing the canvas.
+      if (!poster.hidden && menu > .1) poster.hidden = true
       if (menu > .76 && menu < .88) {
         // The game has replaced Finder's menu bar. Dismiss the title once drawn.
         const title = whiteFraction(10, 24, 490, 90)
@@ -246,7 +172,7 @@ async function launch() {
           advance(5)
           await click(255, 195, 1)
           // Keep the startup cadence while the first board and pieces are drawn.
-          // If the drawing differs, reveal the emulator after a bounded wait.
+          // Release input after a bounded wait if the drawing differs.
           for (let frame = 0; frame < 60; frame++) {
             await wait(200)
             // The board header becomes bright before the two ranks fill in.
