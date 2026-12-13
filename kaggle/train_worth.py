@@ -38,6 +38,8 @@ def main():
                     help="largest share of not-dead positions allowed under the dead threshold")
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--batch", type=int, default=4096)
+    ap.add_argument("--patience", type=int, default=8,
+                    help="stop after this many epochs without a better held-out loss")
     args = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
 
@@ -120,7 +122,7 @@ def main():
         return torch.nn.functional.binary_cross_entropy(p.clamp(1e-6, 1 - 1e-6), y,
                                                         weight=1 + (balance - 1) * y).item()
 
-    best, best_state = float("inf"), None
+    best, best_state, stale = float("inf"), None, 0
     start = time.time()
     for epoch in range(1, args.epochs + 1):
         order = train[torch.randperm(len(train))]
@@ -138,11 +140,17 @@ def main():
         if loss < best:
             best = loss
             best_state = [t.detach().clone() for t in head + [net.ft, net.factor, net.fb]]
+            stale = 0
+        else:
+            stale += 1
         p, y = held_out()
         t = p[y == 1].quantile(1 - args.recall).item() if (y == 1).any() else 0.5
         print(f"epoch {epoch}: held-out loss {loss:.4f}{' (best)' if loss == best else ''}, threshold {t:.3f} "
               f"flags {(p >= t).float().mean().item() * 100:.0f}% of positions ({time.time() - start:.0f} s)",
               flush=True)
+        if stale >= args.patience:
+            print(f"stopping: no better for {stale} epochs", flush=True)
+            break
     with torch.no_grad():
         for t, b_ in zip(head + [net.ft, net.factor, net.fb], best_state):
             t.copy_(b_)
