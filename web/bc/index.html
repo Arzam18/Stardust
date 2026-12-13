@@ -17,9 +17,9 @@
   <style>
     body { min-height: 100dvh }
     header { display: block; top: env(safe-area-inset-top); height: 52px }
-    header .inner { padding-inline: max(24px, env(safe-area-inset-right)) }
-    .bc-nav { grid-column: 1 / -1; white-space: nowrap }
-    @media (max-width: 820px) { header .inner { padding-inline: max(12px, env(safe-area-inset-right)) } }
+    header .inner { padding-inline: max(24px, env(safe-area-inset-left), env(safe-area-inset-right)) }
+    .bc-nav { grid-column: 1 / -1; justify-self: stretch; justify-content: space-between; white-space: nowrap }
+    @media (max-width: 820px) { header .inner { padding-inline: max(12px, env(safe-area-inset-left), env(safe-area-inset-right)) } }
     main.bc-stage {
       --clearance: max(56px, calc(env(safe-area-inset-top) + 52px), calc(env(safe-area-inset-bottom) + 44px));
       translate: none; width: 100%; min-height: 100vh; min-height: 100dvh;
