@@ -3,52 +3,119 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#101010">
+  <meta name="theme-color" content="#1c1c1a">
   <meta name="robots" content="noindex">
-  <title>Battle Chess</title>
+  <title>Battle Chess · Stardust</title>
+  <link rel="icon" href="/favicon.png">
+  <link rel="stylesheet" href="/style.css">
   <link rel="preconnect" href="https://cors.archive.org" crossorigin>
-  <link rel="preload" as="fetch" crossorigin href="https://cors.archive.org/cors/mac_MacOS_6.0.8/MacOS_6.0.8_System_Startup.img">
-  <link rel="preload" as="fetch" crossorigin href="https://cors.archive.org/cors/BattleChessMacintosh/BattleChess.img">
   <link rel="preconnect" href="https://emularity-bios.ux-b.archive.org" crossorigin>
+  <link rel="preload" as="script" href="https://archive.org/services/emularity/engine/browserfs.min.js">
+  <link rel="preload" as="script" href="https://emularity-config.ux-b.archive.org/loader.js">
   <link rel="preload" as="script" href="https://emularity-engine.ux-b.archive.org/pce-macplus.js.gz">
-  <script defer src="https://archive.org/services/emularity/engine/browserfs.min.js"></script>
-  <script defer src="https://emularity-config.ux-b.archive.org/loader.js"></script>
   <script type="module" src="/bc/player.js"></script>
   <style>
-    :root { color-scheme: dark; font: 14px system-ui, sans-serif; background: #101010 }
-    body { margin: 0; height: 100vh; height: 100dvh; display: grid; grid-template-rows: 1fr; overflow: hidden }
-    .source { position: absolute; z-index: 1; top: max(6px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right));
-      padding: 8px 12px; border: 1px solid #555; border-radius: 100px; background: #161616; color: #ddd;
-      text-decoration: none; font-size: .85rem }
-    .source:hover, .source:focus-visible { border-color: #ddd; color: white }
-    main { --clearance: max(48px, calc(env(safe-area-inset-top) + 44px), env(safe-area-inset-bottom));
-      min-height: 0; display: grid; place-items: center }
-    #screen { grid-area: 1 / 1; position: relative; background: #000; overflow: hidden }
-    canvas { display: block; width: min(100vw, (100vh - 2 * var(--clearance)) * 512 / 342) !important;
-      width: min(100vw, (100dvh - 2 * var(--clearance)) * 512 / 342) !important;
-      height: auto !important; touch-action: none; image-rendering: pixelated }
+    .bc-page {
+      --gutter: 12px;
+      --clearance: max(54px, calc(env(safe-area-inset-top) + 48px), env(safe-area-inset-bottom));
+    }
+    .bc-nav {
+      position: absolute; top: max(6px, env(safe-area-inset-top)); z-index: 2;
+      left: max(var(--gutter), env(safe-area-inset-left)); right: max(var(--gutter), env(safe-area-inset-right));
+      justify-content: space-between; justify-self: stretch;
+    }
+    .bc-nav a, .retry {
+      background: var(--panel); box-shadow: inset 0 0 0 2px var(--line); clip-path: var(--notch);
+    }
+    .bc-nav a { min-height: 40px; font-size: clamp(9px, 2.5vw, 11px); letter-spacing: .12em }
+    main.bc-stage {
+      translate: none; width: 100%; min-height: 100vh; min-height: 100dvh;
+      padding: var(--clearance) var(--gutter); display: grid; grid-template: auto / minmax(0, 1fr);
+      place-items: center; align-content: center;
+    }
+    #screen, #loader { grid-area: 1 / 1 }
+    #screen { position: relative; background: #000; overflow: hidden; box-shadow: 0 0 0 2px var(--shadow) }
+    #screen[aria-hidden=true] { visibility: hidden; pointer-events: none }
+    canvas {
+      display: block; width: min(calc(100vw - 2 * var(--gutter)), (100vh - 2 * var(--clearance)) * 512 / 342) !important;
+      width: min(calc(100vw - 2 * var(--gutter)), (100dvh - 2 * var(--clearance)) * 512 / 342) !important;
+      height: auto !important; touch-action: none; image-rendering: pixelated;
+    }
     canvas:focus { outline: none }
-    .emularity-splash-screen, [hidden] { display: none !important }
-    #status { position: absolute; inset: 0; background: #000 }
-    #status img { width: 100%; height: 100%; display: block; image-rendering: pixelated }
-    progress { position: absolute; bottom: 0; left: 0; width: 100%; height: 3px; border: 0; accent-color: #eee }
-    progress::-webkit-progress-bar { background: #4a4a4a }
-    progress::-webkit-progress-value { background: #eee }
-    #error { z-index: 1; grid-area: 1 / 1; text-align: center; padding: 1rem; background: #161616 }
-    #error a { color: inherit }
+    .emularity-splash-screen { display: none !important }
+    #loader {
+      width: min(100%, 610px); display: grid; grid-template-columns: minmax(0, 1fr) minmax(140px, 190px);
+      align-items: center; gap: clamp(18px, 4vw, 36px); padding: clamp(18px, 4vw, 36px);
+      background: var(--panel); border: 2px solid var(--line);
+    }
+    .boot-copy { min-width: 0 }
+    .boot-copy h1 { margin: 0; font-size: clamp(24px, 5vw, 43px); line-height: 1.1; letter-spacing: -.065em }
+    .boot-copy > p { margin-top: 8px; color: var(--soft) }
+    .boot-meter { margin-top: 23px }
+    .boot-meter .bar { position: relative; margin-top: 8px; height: 12px }
+    .boot-meter .bar i { width: var(--loaded, 0%); position: absolute; inset-block: 0; left: 0; box-shadow: none }
+    #boot-status { display: block; font-size: 12px; color: var(--text) }
+    #boot-error { margin-top: 14px; font-size: 12px; color: var(--soft) }
+    .retry { color: var(--text); display: inline-block; padding: 6px 10px; margin-top: 9px }
+    .puzzle h2 { font-size: 12px; letter-spacing: .13em; text-transform: uppercase }
+    .puzzle p { color: var(--soft); font-size: 12px; min-height: 2.9em; margin-top: 4px }
+    #knight-board {
+      display: grid; grid-template-columns: repeat(5, 1fr); margin-top: 8px;
+      aspect-ratio: 1; background: var(--line); border: 2px solid var(--line); gap: 1px;
+    }
+    #knight-board button {
+      padding: 0; min-width: 0; height: auto; display: grid; place-items: center;
+      font: 24px/1 system-ui, sans-serif; background: #f1ede2; color: #151513;
+    }
+    #knight-board button:nth-child(even) {
+      background: repeating-conic-gradient(#f1ede2 0 25%, #151513 0 50%) 0 0 / 4px 4px;
+    }
+    #knight-board button span { background: #f1ede2; padding: 0 2px }
+    #knight-board button:hover, #knight-board button:focus-visible { box-shadow: inset 0 0 0 3px #151513; outline-offset: -5px }
+    #knight-board button[data-goal] { box-shadow: inset 0 0 0 3px #151513 }
+    #puzzle-reset { margin: 4px 0 -6px; padding-inline: 0; font-size: 11px; color: var(--soft); text-decoration: underline }
+    @media (max-width: 520px) and (orientation: portrait) {
+      #loader { grid-template-columns: minmax(0, 1fr); width: min(100%, 360px) }
+      .boot-meter { margin-top: 13px }
+      #knight-board { width: min(100%, 180px) }
+    }
+    @media (max-height: 450px) and (orientation: landscape) {
+      #loader { grid-template-columns: minmax(0, 1fr) 135px; padding: 14px }
+      .boot-meter { margin-top: 12px }
+      #knight-board button { font-size: 18px }
+    }
   </style>
 </head>
-<body>
-  <a class="source" href="https://archive.org/details/BattleChessMacintosh" target="_blank" rel="noopener">Internet Archive ↗</a>
-  <main>
-    <div id="screen">
-      <canvas id="canvas" width="512" height="342" tabindex="0" aria-label="Battle Chess on Macintosh"></canvas>
-      <div id="status">
-        <img src="https://archive.org/serve/BattleChessMacintosh/00_coverscreenshot.png" alt="" fetchpriority="high">
-        <progress aria-label="Starting Battle Chess" max="5" value="0"></progress>
-      </div>
+<body class="bc-page">
+  <nav class="bc-nav" aria-label="Battle Chess links">
+    <a href="/">← Stardust</a>
+    <a href="https://archive.org/details/BattleChessMacintosh" target="_blank" rel="noopener">Try on Internet Archive ↗</a>
+  </nav>
+  <main class="bc-stage">
+    <div id="screen" aria-hidden="true">
+      <canvas id="canvas" width="512" height="342" tabindex="-1" aria-label="Battle Chess on Macintosh"></canvas>
     </div>
-    <div id="error" role="alert" hidden>Couldn’t start the game. <a href="/bc">Retry</a></div>
+    <section id="loader" aria-labelledby="boot-title">
+      <div class="boot-copy">
+        <h1 id="boot-title">Battle Chess</h1>
+        <p>Macintosh · 1991</p>
+        <div class="boot-meter" id="boot-meter">
+          <output id="boot-status" aria-live="polite">Preparing the emulator…</output>
+          <div class="bar" id="boot-progress" role="progressbar" aria-label="Game startup" aria-valuemin="0" aria-valuemax="6" aria-valuenow="0"><i></i></div>
+        </div>
+        <div id="boot-error" role="alert" hidden>
+          The game couldn’t start. Try again or use the Internet Archive link.
+          <br><a class="retry" href="/bc">Retry</a>
+        </div>
+        <noscript><p>Enable JavaScript to play.</p></noscript>
+      </div>
+      <section class="puzzle" id="knight-puzzle" aria-labelledby="puzzle-title" hidden>
+        <h2 id="puzzle-title">Knight hop</h2>
+        <p id="puzzle-status" aria-live="polite">Jump to the diamond in as few moves as you can.</p>
+        <div id="knight-board" role="group" aria-label="Knight puzzle board"></div>
+        <button type="button" id="puzzle-reset">Reset puzzle</button>
+      </section>
+    </section>
   </main>
 </body>
 </html>
