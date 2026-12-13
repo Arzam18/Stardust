@@ -51,10 +51,15 @@ format, not another source of evaluation-network positions.
    taken from inside a search, at the nodes where the search asks the model
    (`--tree 75`), so the model learns on the positions it is asked about.
 2. Wait for at least one labelling notebook to finish. Then run the
-   [training notebook](kaggle/worth-train.ipynb) on GPU. The launcher attaches
-   completed `stardust-worth-*` notebooks as inputs; it does not include runs
-   still in progress. The notebook combines their labels, fits the thresholds
-   using `kaggle/train_worth.py`, and writes one `stardust.worth`.
+   [training notebook](kaggle/worth-train.ipynb) on CPU (the model is small,
+   and Kaggle's GPU queue can take hours). The launcher attaches completed
+   `stardust-worth-*` notebooks as inputs, plus the `stardust-worth-labels`
+   dataset of labels made elsewhere (`launch.py worth-data FILE...`). The
+   notebook trains one model with `kaggle/train_worth.py`, writes versions with
+   different worthy and dead thresholds (`GRID`), screens each against the same
+   engine without the model at 10+0.1, and plays the best at 60+0.6 for the
+   rest of the session. Verdicts are in the log and `results.txt`; the winner
+   is `stardust.worth`.
 
 ```bash
 python3 kaggle/launch.py worth 1 2 3
@@ -65,7 +70,7 @@ python3 kaggle/launch.py worth-train
 
 For manual runs, turn **Internet** on in both notebooks. For `worth.ipynb`,
 use **Accelerator: None** and change `SEED` for each label run. For
-`worth-train.ipynb`, enable a **GPU** and add the completed labelling notebook
+`worth-train.ipynb`, use **Accelerator: None** and add the completed labelling notebook
 outputs as inputs before it starts; otherwise the notebook cannot find any
 `worth-*.bin` files.
 

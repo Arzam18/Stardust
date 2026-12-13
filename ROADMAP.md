@@ -26,7 +26,9 @@ The goal is to stand level with Stockfish at full strength. That is roughly a 40
 - [x] First model on the new labels (280k): +29 ± 55 after 24 games at 60+0.6, stopped early
 - [x] Label the positions the search actually asks about, from inside searches (`--tree`), at depth 12 against 6: about 4× the labels per hour of depth 16
 - [ ] Model on 1M+ tree labels; test with the same evaluator on both sides: `BASE=nets/stardust.nnue scripts/quick.sh nets/stardust.nnue new.worth`
-- [ ] Tune the worthy and dead thresholds by match, not by recall (#4)
+- [x] First GPU model (238k game-position labels): −82 ± 21 in 600 games at 50 ms. It flags 46% of positions worthy (no pruning there) and only 2% dead, so it costs pruning and buys no depth
+- [ ] Tune the worthy and dead thresholds by match, not by recall (#4): every training run now screens six versions, from today's to dead-only
+- [ ] Inference speed: up to 3.7× fewer nodes per second in endgames with the model on (#11)
 - [ ] Verdict statistics in each search (#22), to see what it actually prunes
 - [ ] Search context as inputs: depth left, margin to alpha, evaluator uncertainty (#21)
 - [ ] Faster inference, so it can be asked at more nodes (#11)
@@ -62,4 +64,5 @@ The goal is to stand level with Stockfish at full strength. That is roughly a 40
 ## Compute plan
 
 - Kaggle: 4 CPU slots label for the search-worthiness model, 1 slot makes evaluator data (self-play, alternating with Lichess games scored by Stardust), and the GPU alternates between the two trainers.
+- Update: all 5 CPU slots now label for the search-worthiness model; its training runs in a CPU slot (the GPU queue held a 20-second job for 8 hours) and tests itself: threshold versions screened at 10+0.1, the best played at 60+0.6.
 - The author's machine: one background thread of labelling (under 20% of the CPU), plus the long test matches.

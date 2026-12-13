@@ -5,7 +5,9 @@
     python3 kaggle/launch.py games  SEED...      # score a month of Lichess games with Stardust (CPU)
     python3 kaggle/launch.py tune                # retune the 41 search settings (CPU)
     python3 kaggle/launch.py worth  [SEED...]    # search-worthiness labels: depth 12 against depth 6 (CPU)
-    python3 kaggle/launch.py worth-train         # one model on the labels of every finished worth run (GPU)
+    python3 kaggle/launch.py worth-data FILE...  # upload search-worthiness labels made elsewhere
+    python3 kaggle/launch.py worth-train         # train on every label so far, then screen thresholds
+                                                 # and play the best at 60+0.6 (CPU)
     python3 kaggle/launch.py train  [HOURS]      # train on the dataset and every finished
                                                  # self-play notebook (GPU)
     python3 kaggle/launch.py status              # what is running
@@ -33,6 +35,7 @@ def username():
 
 USER = username()
 DATASET = f"{USER}/stardust-positions"
+WORTH_DATA = f"{USER}/stardust-worth-labels"
 
 
 def notebook(name, settings):
@@ -72,18 +75,33 @@ def mine(prefix):
 
 
 what = sys.argv[1] if len(sys.argv) > 1 else "status"
-if what == "data":
+def upload(dataset, files):
     folder = tempfile.mkdtemp()
-    for f in sys.argv[2:]:
-        os.link(f, os.path.join(folder, os.path.basename(f)))
-    json.dump({"title": "stardust-positions", "id": DATASET, "licenses": [{"name": "CC0-1.0"}]},
+    for f in files:
+        shutil.copy(f, os.path.join(folder, os.path.basename(f)))
+    json.dump({"title": dataset.split("/")[1], "id": dataset, "licenses": [{"name": "CC0-1.0"}]},
               open(os.path.join(folder, "dataset-metadata.json"), "w"))
     try:
-        kaggle("datasets", "status", DATASET)
-        print(kaggle("datasets", "version", "-p", folder, "-m", "More positions", "-r", "skip"))
+        kaggle("datasets", "status", dataset)
+        print(kaggle("datasets", "version", "-p", folder, "-m", "More data", "-r", "skip"))
     except subprocess.CalledProcessError:
         print(kaggle("datasets", "create", "-p", folder, "-r", "skip"))
     shutil.rmtree(folder)
+
+
+def exists(dataset):
+    try:
+        kaggle("datasets", "status", dataset)
+        return True
+    except subprocess.CalledProcessError:
+        return False
+
+
+if what == "data":
+    upload(DATASET, sys.argv[2:])
+elif what == "worth-data":
+    # Every file must be named worth-*.bin; a new version replaces the old files.
+    upload(WORTH_DATA, sys.argv[2:])
 elif what == "gen":
     for seed in sys.argv[2:]:
         push(f"stardust-gen-{seed}", f"stardust-gen-{seed}",
@@ -101,7 +119,8 @@ elif what == "worth":
 elif what == "worth-train":
     # One model from the labels of every finished worth notebook.
     done = [k for k in mine("stardust-worth-") if not k.endswith("-train") and "COMPLETE" in kaggle("kernels", "status", k)]
-    push("stardust-worth-train", "stardust-worth-train", notebook("worth-train.ipynb", {}), gpu=True, kernels=done)
+    push("stardust-worth-train", "stardust-worth-train", notebook("worth-train.ipynb", {}), gpu=False,
+         sources=[WORTH_DATA] if exists(WORTH_DATA) else [], kernels=done)
 elif what == "train":
     # Continues the installed network on all the data so far.
     hours = float(sys.argv[2]) if len(sys.argv) > 2 else 3.0

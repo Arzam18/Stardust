@@ -38,6 +38,9 @@ def main():
                     help="largest share of not-dead positions allowed under the dead threshold")
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--batch", type=int, default=4096)
+    ap.add_argument("--grid", default="",
+                    help="extra files with other thresholds, as recall:dead-miss pairs "
+                         "(e.g. 0.5:0.02,0:0.05; recall 0 turns worthy off), written as OUT.r50-d2 and so on")
     ap.add_argument("--patience", type=int, default=8,
                     help="stop after this many epochs without a better held-out loss")
     args = ap.parse_args()
@@ -156,25 +159,32 @@ def main():
             t.copy_(b_)
 
     p, y = held_out()
-    threshold = p[y == 1].quantile(1 - args.recall).item() if (y == 1).any() else 0.5
-    # Dead: so low that at most --dead-miss of the positions where a deep search moves
-    # the score fall under it. Strict on purpose: a wrongly dead position is searched
-    # shallower and its hidden resource can be missed.
     live = alive[held]
-    dead = p[live].quantile(args.dead_miss).item() if live.any() else -1.0
-    cut = (p < dead).float().mean().item()
-    print(f"dead below {dead:.4f}: {cut * 100:.0f}% of positions searched shallower, "
-          f"{(p[live] < dead).float().mean().item() * 100:.1f}% of score-moving ones wrongly among them", flush=True)
     tmp = args.out + ".ft"
     save(net, tmp)  # the input layer as an SDNNUE03 file; its output layer is unused
     ft = open(tmp, "rb").read()
     os.remove(tmp)
-    out = bytearray(MAGIC) + struct.pack("<I", len(ft)) + ft
-    out += struct.pack("<IIff", sizes[1], sizes[2], threshold, dead)
-    for t in head:
-        out += t.detach().float().cpu().numpy().astype("<f4").tobytes()
-    open(args.out, "wb").write(out)
-    print(f"wrote {args.out}: worthy from {threshold:.3f}, dead below {dead:.4f}", flush=True)
+
+    def write(path, recall, dead_miss):
+        # Worthy: catches --recall of the worthy positions (recall 0: never worthy).
+        threshold = p[y == 1].quantile(1 - recall).item() if recall > 0 and (y == 1).any() else 2.0
+        # Dead: so low that at most dead_miss of the positions where a deep search moves
+        # the score fall under it. A wrongly dead position is searched shallower and its
+        # hidden resource can be missed.
+        dead = p[live].quantile(dead_miss).item() if live.any() and dead_miss > 0 else -1.0
+        out = bytearray(MAGIC) + struct.pack("<I", len(ft)) + ft
+        out += struct.pack("<IIff", sizes[1], sizes[2], threshold, dead)
+        for t in head:
+            out += t.detach().float().cpu().numpy().astype("<f4").tobytes()
+        open(path, "wb").write(out)
+        print(f"wrote {path}: worthy from {threshold:.3f} (flags {(p >= threshold).float().mean().item() * 100:.0f}%), "
+              f"dead below {dead:.4f} ({(p < dead).float().mean().item() * 100:.0f}% searched shallower, "
+              f"{(p[live] < dead).float().mean().item() * 100:.1f}% of score-moving ones among them)", flush=True)
+
+    write(args.out, args.recall, args.dead_miss)
+    for pair in filter(None, args.grid.split(",")):
+        recall, dead_miss = map(float, pair.split(":"))
+        write(f"{args.out}.r{round(recall * 100)}-d{round(dead_miss * 100)}", recall, dead_miss)
 
 
 if __name__ == "__main__":
