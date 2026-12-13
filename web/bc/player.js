@@ -6,6 +6,8 @@ const bios = 'https://emularity-bios.ux-b.archive.org/'
 const disks = 'https://cors.archive.org/cors/'
 const systemDisk = disks + 'mac_MacOS_6.0.8/MacOS_6.0.8_System_Startup.img'
 const gameDisk = disks + 'BattleChessMacintosh/BattleChess.img'
+// Counts an event in GoatCounter (loaded in index.html). Does nothing if it is blocked.
+const track = name => { try { window.goatcounter?.count({ path: name, title: name, event: true }) } catch {} }
 const poster = document.querySelector('#poster')
 const loader = document.querySelector('#loader')
 const status = document.querySelector('#boot-status')
@@ -64,6 +66,7 @@ const monitor = new MutationObserver(() => {
 })
 
 function failed() {
+  track('bc-failed')
   clearTimeout(downloadTimeout)
   monitor.disconnect()
   loader.hidden = true
@@ -92,7 +95,7 @@ function boot() {
     loader.hidden = false
     advance(2)
     try {
-      if (await launch()) advance(6)
+      if (await launch()) { advance(6); track('bc-ready') }
       try { localStorage.setItem(cacheHint, '1') } catch {}
     } catch (error) {
       console.warn('Automatic launch ended:', error)
