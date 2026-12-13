@@ -68,6 +68,8 @@ pub struct Report {
 
 /// Entries in each thread's evaluation cache (a power of two).
 const EVAL_CACHE: usize = 1 << 16;
+/// Entries in each thread's search-worthiness cache (a power of two).
+const WORTH_CACHE: usize = 1 << 16;
 const WORTH_MIN_DEPTH: i32 = 2;
 const WORTH_MAX_DEPTH: i32 = 10;
 const WORTH_DEPTHS: std::ops::RangeInclusive<i32> = WORTH_MIN_DEPTH..=WORTH_MAX_DEPTH;
@@ -140,6 +142,11 @@ pub struct Searcher {
     aborted: bool,
     /// Raw evaluations by position hash; see `evaluate`.
     eval_cache: Vec<(u64, Eval)>,
+    /// The search-worthiness model's probability by position hash, and which
+    /// model filled it: positions recur every iteration, and the model's first
+    /// layer costs far more than the evaluator's output layer.
+    worth_cache: Vec<(u64, f32)>,
+    worth_owner: usize,
     /// The network the cached scores came from (0 for the classic evaluation).
     cache_owner: usize,
 }
@@ -181,6 +188,8 @@ impl Searcher {
             worth: None,
             worth_counts: [WorthCounts::default(); WORTH_BUCKETS],
             eval_cache: vec![(0, Eval { score: 0, uncertainty: 0 }); EVAL_CACHE],
+            worth_cache: vec![(0, 0.0); WORTH_CACHE],
+            worth_owner: usize::MAX,
             cache_owner: usize::MAX,
             stop: Arc::new(AtomicBool::new(false)),
             ponder: Arc::new(AtomicBool::new(false)),
@@ -330,6 +339,11 @@ impl Searcher {
         if owner != self.cache_owner {
             self.eval_cache.iter_mut().for_each(|e| e.0 = 0);
             self.cache_owner = owner;
+        }
+        let worth_owner = self.worth.as_ref().map_or(0, |w| Arc::as_ptr(w) as usize);
+        if worth_owner != self.worth_owner {
+            self.worth_cache.iter_mut().for_each(|e| e.0 = 0);
+            self.worth_owner = worth_owner;
         }
         if let Some(net) = self.evaluator.network() {
             self.acc[0] = net.refresh(board);
@@ -498,6 +512,10 @@ impl Searcher {
     fn verdict(&mut self, board: &Board, ply: usize) -> crate::worth::Verdict {
         use crate::worth::Verdict;
         let Some(w) = self.worth.clone() else { return Verdict::Unsure };
+        let slot = board.hash as usize & (WORTH_CACHE - 1);
+        if self.worth_cache[slot].0 == board.hash {
+            return w.judge(self.worth_cache[slot].1);
+        }
         if let Some(own) = &w.own {
             let known = (0..=ply).rev().find(|&p| self.worth_ready[p]).expect("the root is ready");
             for p in known + 1..=ply {
@@ -506,7 +524,9 @@ impl Searcher {
                 own.ft.update(&prev[p - 1], old, new, &mut next[0], &mut self.worth_refresh);
                 self.worth_ready[p] = true;
             }
-            return w.verdict(&self.worth_acc[ply], board);
+            let p = w.probability(&self.worth_acc[ply], board);
+            self.worth_cache[slot] = (board.hash, p);
+            return w.judge(p);
         }
         let Evaluator::Nnue(net) = &self.evaluator else { return Verdict::Unsure };
         if net.hidden != w.hidden {
