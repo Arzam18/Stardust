@@ -95,10 +95,13 @@ function boot() {
     loader.hidden = false
     advance(2)
     try {
-      if (await launch()) { advance(6); track('bc-ready') }
+      if (!await launch()) throw new Error('The board did not appear')
+      advance(6)
+      track('bc-ready')
       try { localStorage.setItem(cacheHint, '1') } catch {}
     } catch (error) {
       console.warn('Automatic launch ended:', error)
+      failed()
     }
     // If the game layout changes, let visitors finish opening it in Finder.
     poster.hidden = true
@@ -127,22 +130,85 @@ window.addEventListener('keydown', unlockAudio)
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
+function mouse(type, clientX, clientY, buttons = 0) {
+  canvas.dispatchEvent(new MouseEvent(type, {
+    clientX, clientY, buttons, bubbles: true, cancelable: true, view: window,
+  }))
+}
+
+// The Mac polls the mouse. Separate movement, press and release so even a
+// tap shorter than one emulator frame is seen at the intended square.
+async function settle(ms, frames) {
+  const loop = window.Browser?.mainLoop
+  const target = loop?.currentFrameNumber + frames
+  await wait(ms)
+  for (let i = 0; i < 12 && loop?.currentFrameNumber < target; i++) await wait(16)
+}
+
+let finger
+let input = Promise.resolve()
+async function tap(point) {
+  mouse('mousemove', point.startX, point.startY)
+  await settle(100, 4)
+  if (point.cancelled) return
+  mouse('mousedown', point.startX, point.startY, 1)
+  point.pressed = true
+  if (point.x !== point.startX || point.y !== point.startY) {
+    await settle(18, 1)
+    mouse('mousemove', point.x, point.y, 1)
+  }
+  await Promise.all([point.released, settle(120, 5)])
+  mouse('mouseup', point.x, point.y)
+  await settle(18, 1)
+}
+
+function release(cancelled) {
+  if (!finger) return
+  finger.cancelled = cancelled
+  finger.finish()
+  finger = null
+}
+
+function touch(event) {
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  if (event.type === 'touchstart') {
+    if (finger) return
+    const { identifier, clientX, clientY } = event.changedTouches[0]
+    const point = { identifier, startX: clientX, startY: clientY, x: clientX, y: clientY }
+    point.released = new Promise(resolve => { point.finish = resolve })
+    finger = point
+    input = input.then(() => tap(point))
+    return
+  }
+  const current = Array.from(event.changedTouches).find(t => t.identifier === finger?.identifier)
+  if (!current) return
+  if (event.type === 'touchmove') {
+    finger.x = current.clientX
+    finger.y = current.clientY
+    if (finger.pressed) mouse('mousemove', finger.x, finger.y, 1)
+  } else {
+    release(event.type === 'touchcancel')
+  }
+}
+
+for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+  canvas.addEventListener(type, touch, { capture: true, passive: false })
+}
+window.addEventListener('blur', () => release(true))
+
 async function click(x, y, count = 2) {
   function send(type, buttons = 0) {
     const rect = canvas.getBoundingClientRect()
-    canvas.dispatchEvent(new MouseEvent(type, {
-      clientX: rect.left + x * rect.width / 512,
-      clientY: rect.top + y * rect.height / 342,
-      buttons, bubbles: true, cancelable: true, view: window,
-    }))
+    mouse(type, rect.left + x * rect.width / 512, rect.top + y * rect.height / 342, buttons)
   }
   send('mousemove')
-  await wait(180)
+  await settle(180, 6)
   for (let i = 0; i < count; i++) {
     send('mousedown', 1)
-    await wait(75)
+    await settle(75, 3)
     send('mouseup')
-    await wait(75)
+    await settle(75, 3)
   }
 }
 
@@ -155,6 +221,33 @@ function whiteFraction(x, y, width, height) {
   return white / (width * height)
 }
 
+// In-app browsers can cap animation callbacks at 30 Hz. When that happens
+// run the Mac on a separate 60 Hz timer, keeping normal frame sync elsewhere.
+function syncPlayback(timing, interval) {
+  let sample
+  function measure() {
+    cancelAnimationFrame(sample)
+    timing(1, interval)
+    if (document.hidden) return
+    let start, frames = 0
+    function count(time) {
+      start ??= time
+      if (frames++ < 15) sample = requestAnimationFrame(count)
+      else if (time - start > 340) timing(0, 16)
+    }
+    sample = requestAnimationFrame(count)
+  }
+  document.addEventListener('visibilitychange', measure)
+  measure()
+}
+
+async function waitForScreen(ms) {
+  await wait(ms)
+  while (document.hidden) {
+    await new Promise(resolve => document.addEventListener('visibilitychange', resolve, { once: true }))
+  }
+}
+
 async function launch() {
   const loop = window.Browser?.mainLoop
   const timing = window._emscripten_set_main_loop_timing
@@ -164,7 +257,7 @@ async function launch() {
   if (boost) timing(0, 1)
   try {
     for (let poll = 0; poll < 320; poll++) {
-      await wait(100)
+      await waitForScreen(100)
       const menu = whiteFraction(215, 2, 110, 15)
       // Swap the cover for the first visible frame without resizing the canvas.
       if (!poster.hidden && menu > .1) poster.hidden = true
@@ -175,9 +268,11 @@ async function launch() {
           advance(5)
           await click(255, 195, 1)
           // Keep the startup cadence while the first board and pieces are drawn.
-          // Release input after a bounded wait if the drawing differs.
-          for (let frame = 0; frame < 60; frame++) {
-            await wait(200)
+          // Slow phones may need longer than 12 seconds to draw both ranks.
+          const startFrame = loop?.currentFrameNumber
+          for (let poll = 0; poll < 180; poll++) {
+            await waitForScreen(200)
+            if (poll >= 60 && loop?.currentFrameNumber - startFrame > 1400) break
             // The board header becomes bright before the two ranks fill in.
             const boardHeader = whiteFraction(8, 22, 490, 26)
             if (boardHeader > .55 &&
@@ -190,11 +285,12 @@ async function launch() {
       } else if (menu > .98) {
         const files = whiteFraction(28, 70, 230, 75)
         const disk = whiteFraction(443, 124, 55, 12)
-        if (files > .8 && files < .96) {
+        // The startup window can resemble the file list before the disk appears.
+        if (stage >= 3 && files > .8 && files < .96) {
           advance(4)
           await click(23, 105)
           await wait(700)
-        } else if (stage < 4 && (disk > .72 || disk < .28)) {
+        } else if ((disk > .72 && disk < .99) || (disk > .01 && disk < .28)) {
           advance(3)
           await click(471, 104)
           await wait(400)
@@ -203,6 +299,6 @@ async function launch() {
     }
     throw new Error('The Battle Chess title screen did not appear')
   } finally {
-    if (boost) timing(1, originalInterval)
+    if (boost) syncPlayback(timing, originalInterval)
   }
 }
