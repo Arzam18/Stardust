@@ -1,6 +1,6 @@
 """Trains Stardust's search-worthiness network from `stardust gen-worth` data.
 
-Each position was searched deliberately deep (depth 16) and briefly (depth 6).
+Each position was searched deliberately deep (depth 12 or 16) and briefly (depth 6).
 It is *worthy* when the deep score beats the short search's by at least
 --margin centipawns: something is hidden there (a sacrifice, a defence) that
 the short searches pruning relies on cannot see. It is *dead* when the model is so sure nothing is hidden that the search

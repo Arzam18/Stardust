@@ -4,7 +4,7 @@
     python3 kaggle/launch.py gen    SEED...      # start one self-play notebook per seed (CPU)
     python3 kaggle/launch.py games  SEED...      # score a month of Lichess games with Stardust (CPU)
     python3 kaggle/launch.py tune                # retune the 41 search settings (CPU)
-    python3 kaggle/launch.py worth  [SEED...]    # search-worthiness labels: depth 16 against depth 6 (CPU)
+    python3 kaggle/launch.py worth  [SEED...]    # search-worthiness labels: depth 12 against depth 6 (CPU)
     python3 kaggle/launch.py worth-train         # one model on the labels of every finished worth run (GPU)
     python3 kaggle/launch.py train  [HOURS]      # train on the dataset and every finished
                                                  # self-play notebook (GPU)

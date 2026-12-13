@@ -103,6 +103,10 @@ pub struct Searcher {
     worth_acc: Vec<Accumulator>,
     worth_ready: Vec<bool>,
     worth_refresh: RefreshCache,
+    /// When set, every position the search-worthiness model would be asked
+    /// about is kept here (for `gen-worth`, which labels them).
+    pub sampling: bool,
+    pub samples: Vec<Board>,
     keys: Vec<u64>,
     pv: Vec<Vec<Move>>,
     limits: Limits,
@@ -173,6 +177,8 @@ impl Searcher {
             worth_acc: vec![Accumulator::default(); MAX_PLY + 2],
             worth_ready: vec![false; MAX_PLY + 2],
             worth_refresh: RefreshCache::default(),
+            sampling: false,
+            samples: Vec::new(),
             keys: Vec::new(),
             pv: vec![Vec::new(); MAX_PLY + 2],
             limits: Limits::default(),
@@ -640,13 +646,12 @@ impl Searcher {
         // Search-worthiness, asked once per shallow non-PV node: a worthy position
         // below alpha has nothing pruned; a dead one is searched shallower.
         let mut worthy = false;
-        if self.worth.is_some()
-            && ply > 0
-            && !pv_node
-            && !in_check
-            && excluded.is_none()
-            && (2..=10).contains(&depth)
-        {
+        let asked =
+            ply > 0 && !pv_node && !in_check && excluded.is_none() && (2..=10).contains(&depth);
+        if asked && self.sampling && self.samples.len() < 1 << 16 {
+            self.samples.push(*board);
+        }
+        if asked && self.worth.is_some() {
             match self.verdict(board, ply) {
                 crate::worth::Verdict::Worthy => worthy = depth <= 8 && eval.score <= alpha,
                 crate::worth::Verdict::Dead => depth -= 1 + (depth >= 6) as i32,

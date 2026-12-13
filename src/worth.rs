@@ -3,9 +3,12 @@
 //!
 //! It is a small head on the evaluation network's own accumulator, so it reads
 //! the same position features the evaluator does and costs one tiny layer.
-//! Labels come from `gen-worth`: positions from self-play games are searched
-//! deliberately deep from an empty table, and a position is *worthy* when that
-//! deep score beats its static score by a clear margin. The search then never
+//! Labels come from `gen-worth`: positions are searched deliberately deep and
+//! briefly from an empty table, and a position is *worthy* when the deep score
+//! beats the brief one by a clear margin. Most positions (`--tree` percent) are
+//! taken from inside a real search, at the nodes where the search asks the
+//! model, so it learns on the positions it is actually asked about (lopsided
+//! ones, after a poor move) rather than only on positions from games. The search then never
 //! prunes moves (quiet or losing captures) in a position the model calls
 //! worthy. At the other end, a position it is very sure is *dead* (nothing a
 //! deep search would find) is searched shallower, which is where the saved
@@ -270,6 +273,7 @@ impl Own {
 /// cannot: ordinary tactics the short search already sees do not count. (Byte
 /// 31 is 0 in older files, which held the static score instead.) Positions come from fast self-play games; each is searched to
 /// `depth` from an empty table, one position per thread at a time.
+#[allow(clippy::too_many_arguments)]
 pub fn generate(
     out: &str,
     positions: usize,
@@ -277,6 +281,7 @@ pub fn generate(
     shallow: i32,
     seed: u64,
     threads: usize,
+    tree: usize,
     evaluator: crate::eval::Evaluator,
 ) -> std::io::Result<()> {
     let file = Arc::new(Mutex::new(std::io::BufWriter::new(std::fs::File::create(out)?)));
@@ -301,15 +306,32 @@ pub fn generate(
                             break;
                         }
                         if ply % 4 == 0 && !board.in_check() {
+                            // A position the search itself asks about: from a short
+                            // search of this one, one of the nodes it would ask at.
+                            let mut target = board;
+                            if rng.below(100) < tree {
+                                probe.clear();
+                                probe.sampling = true;
+                                let limits = Limits { nodes: Some(20_000), ..Default::default() };
+                                probe.search(&board, &[], limits, |_| {});
+                                probe.sampling = false;
+                                let samples = std::mem::take(&mut probe.samples);
+                                if !samples.is_empty() {
+                                    target = samples[rng.below(samples.len())];
+                                }
+                            }
                             let stat = net
                                 .as_ref()
-                                .map_or(0, |n| n.evaluate(&n.refresh(&board), &board).score);
+                                .map_or(0, |n| n.evaluate(&n.refresh(&target), &target).score);
                             // Long decided positions teach little and cost a deep search.
-                            if stat.abs() > 2000 && rng.below(8) != 0 {
+                            if target.legal_moves().is_empty()
+                                || (stat.abs() > 2000 && rng.below(8) != 0)
+                            {
                                 let fast = Limits { nodes: Some(3000), ..Default::default() };
                                 board.make_move(player.search(&board, &[], fast, |_| {}).best);
                                 continue;
                             }
+                            let board = target;
                             probe.clear();
                             let limits = Limits { depth: Some(shallow), ..Default::default() };
                             let short = probe.search(&board, &[], limits, |_| {}).score;

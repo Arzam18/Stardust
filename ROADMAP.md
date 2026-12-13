@@ -21,9 +21,11 @@ The goal is to stand level with Stockfish at full strength. That is roughly a 40
 
 ## 1. Search-worthiness model (first priority)
 
-- [x] Labels compare a depth-16 search with a depth-6 search, not the static score
-- [x] 4 of Kaggle's 5 CPU slots label; training runs on the GPU
-- [ ] First model trained on the new labels; test with the same evaluator on both sides: `BASE=nets/stardust.nnue scripts/quick.sh nets/stardust.nnue new.worth`
+- [x] Labels compare a deep search with a depth-6 search, not the static score
+- [x] All 5 of Kaggle's CPU slots label; training runs on the GPU
+- [x] First model on the new labels (280k): +29 ± 55 after 24 games at 60+0.6, stopped early
+- [x] Label the positions the search actually asks about, from inside searches (`--tree`), at depth 12 against 6: about 4× the labels per hour of depth 16
+- [ ] Model on 1M+ tree labels; test with the same evaluator on both sides: `BASE=nets/stardust.nnue scripts/quick.sh nets/stardust.nnue new.worth`
 - [ ] Tune the worthy and dead thresholds by match, not by recall (#4)
 - [ ] Verdict statistics in each search (#22), to see what it actually prunes
 - [ ] Search context as inputs: depth left, margin to alpha, evaluator uncertainty (#21)

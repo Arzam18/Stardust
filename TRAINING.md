@@ -46,8 +46,10 @@ format, not another source of evaluation-network positions.
 
 1. Run the [labelling notebook](kaggle/worth.ipynb) on CPU with distinct seeds.
    It runs `stardust gen-worth` and saves `worth-SEED.bin`. Each label records
-   what a depth-16 search finds compared with a depth-6 search of the same
-   position, with a fresh table for each search.
+   what a depth-12 search finds compared with a depth-6 search of the same
+   position, with a fresh table for each search. Three in four positions are
+   taken from inside a search, at the nodes where the search asks the model
+   (`--tree 75`), so the model learns on the positions it is asked about.
 2. Wait for at least one labelling notebook to finish. Then run the
    [training notebook](kaggle/worth-train.ipynb) on GPU. The launcher attaches
    completed `stardust-worth-*` notebooks as inputs; it does not include runs
