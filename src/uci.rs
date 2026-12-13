@@ -3,8 +3,9 @@ use crate::board::Board;
 use crate::eval::Evaluator;
 use crate::nnue::Network;
 use crate::pruning::Pruning;
-use crate::search::{mate_in, Limits, Report, Searcher, DEFAULT_MOVE_OVERHEAD_MS};
+use crate::search::{mate_in, Limits, Report, Searcher, WorthCounts, DEFAULT_MOVE_OVERHEAD_MS};
 use crate::types::Color;
+use std::fmt::Write as _;
 use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -231,6 +232,24 @@ impl Uci {
             // A finished search waits for stop, or for ponderhit when pondering.
             while (infinite || ponder.load(Ordering::Relaxed)) && !stop.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(2));
+            }
+            if s.worth.is_some() {
+                let mut total = WorthCounts::default();
+                let mut buckets = String::new();
+                for (depth, counts) in s.worth_counts() {
+                    total.add(counts);
+                    if counts.worthy != 0 || counts.dead != 0 || counts.unsure != 0 {
+                        let _ = write!(
+                            buckets,
+                            " d{depth}={}/{}/{}",
+                            counts.worthy, counts.dead, counts.unsure
+                        );
+                    }
+                }
+                say(&format!(
+                    "info string worth worthy={} dead={} unsure={}{buckets}",
+                    total.worthy, total.dead, total.unsure,
+                ));
             }
             let reply = match r.pv.get(1) {
                 Some(m) => format!(" ponder {}", m.uci(board.chess960)),

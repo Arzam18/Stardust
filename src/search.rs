@@ -68,6 +68,26 @@ pub struct Report {
 
 /// Entries in each thread's evaluation cache (a power of two).
 const EVAL_CACHE: usize = 1 << 16;
+const WORTH_MIN_DEPTH: i32 = 2;
+const WORTH_MAX_DEPTH: i32 = 10;
+const WORTH_DEPTHS: std::ops::RangeInclusive<i32> = WORTH_MIN_DEPTH..=WORTH_MAX_DEPTH;
+const WORTH_BUCKETS: usize = (WORTH_MAX_DEPTH - WORTH_MIN_DEPTH + 1) as usize;
+
+/// Model verdicts at the remaining search depth, before any dead-position reduction.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct WorthCounts {
+    pub worthy: u64,
+    pub dead: u64,
+    pub unsure: u64,
+}
+
+impl WorthCounts {
+    pub fn add(&mut self, other: Self) {
+        self.worthy += other.worthy;
+        self.dead += other.dead;
+        self.unsure += other.unsure;
+    }
+}
 
 pub struct Searcher {
     pub tt: Arc<Table>,
@@ -77,6 +97,7 @@ pub struct Searcher {
     pub pruning: Pruning,
     /// The search-worthiness model: positions it calls worthy are never pruned.
     pub worth: Option<Arc<crate::worth::Worth>>,
+    worth_counts: [WorthCounts; WORTH_BUCKETS],
     pub stop: Arc<AtomicBool>,
     /// Set while thinking on the opponent's time: time limits wait until it clears.
     pub ponder: Arc<AtomicBool>,
@@ -158,6 +179,7 @@ impl Searcher {
             evaluator,
             pruning: Pruning::builtin(),
             worth: None,
+            worth_counts: [WorthCounts::default(); WORTH_BUCKETS],
             eval_cache: vec![(0, Eval { score: 0, uncertainty: 0 }); EVAL_CACHE],
             cache_owner: usize::MAX,
             stop: Arc::new(AtomicBool::new(false)),
@@ -229,6 +251,9 @@ impl Searcher {
         limits: Limits,
         mut info: impl FnMut(&Report),
     ) -> Report {
+        if self.worth.is_some() {
+            self.worth_counts.fill(WorthCounts::default());
+        }
         self.tt.new_search();
         // In a timed search with tablebases, the tables pick the move outright.
         if limits.hard.is_some() && !self.ponder.load(Ordering::Relaxed) {
@@ -259,6 +284,9 @@ impl Searcher {
                 h.stop = done.clone();
                 let depth = limits.depth;
                 scope.spawn(move || {
+                    if h.worth.is_some() {
+                        h.worth_counts.fill(WorthCounts::default());
+                    }
                     h.run(board, history, Limits { depth, ..Default::default() }, |_| {})
                 });
             }
@@ -266,8 +294,19 @@ impl Searcher {
             done.store(true, Ordering::Relaxed);
             report
         });
+        if self.worth.is_some() {
+            for h in &helpers {
+                for (counts, helper) in self.worth_counts.iter_mut().zip(h.worth_counts) {
+                    counts.add(helper);
+                }
+            }
+        }
         self.helpers = helpers;
         Report { nodes: report.nodes + self.helpers.iter().map(|h| h.nodes).sum::<u64>(), ..report }
+    }
+
+    pub(crate) fn worth_counts(&self) -> impl Iterator<Item = (i32, WorthCounts)> + '_ {
+        WORTH_DEPTHS.zip(self.worth_counts)
     }
 
     fn run(
@@ -650,15 +689,23 @@ impl Searcher {
         // below alpha has nothing pruned; a dead one is searched shallower.
         let mut worthy = false;
         let asked =
-            ply > 0 && !pv_node && !in_check && excluded.is_none() && (2..=10).contains(&depth);
+            ply > 0 && !pv_node && !in_check && excluded.is_none() && WORTH_DEPTHS.contains(&depth);
         if asked && self.sampling && self.samples.len() < 1 << 16 {
             self.samples.push(*board);
         }
         if asked && self.worth.is_some() {
-            match self.verdict(board, ply) {
-                crate::worth::Verdict::Worthy => worthy = depth <= 8 && eval.score <= alpha,
-                crate::worth::Verdict::Dead => depth -= 1 + (depth >= 6) as i32,
-                _ => {}
+            let verdict = self.verdict(board, ply);
+            let counts = &mut self.worth_counts[(depth - WORTH_MIN_DEPTH) as usize];
+            match verdict {
+                crate::worth::Verdict::Worthy => {
+                    counts.worthy += 1;
+                    worthy = depth <= 8 && eval.score <= alpha;
+                }
+                crate::worth::Verdict::Dead => {
+                    counts.dead += 1;
+                    depth -= 1 + (depth >= 6) as i32;
+                }
+                crate::worth::Verdict::Unsure => counts.unsure += 1,
             }
         }
 
