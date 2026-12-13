@@ -45,11 +45,13 @@ improvements over their initial score. This is a separate model and label
 format, not another source of evaluation-network positions.
 
 1. Run the [labelling notebook](kaggle/worth.ipynb) on CPU with distinct seeds.
-   It runs `stardust gen-worth` and saves `worth-SEED.bin`. Each label records
-   what a depth-12 search finds compared with a depth-6 search of the same
-   position, with a fresh table for each search. Three in four positions are
-   taken from inside a search, at the nodes where the search asks the model
-   (`--tree 75`), so the model learns on the positions it is asked about.
+   It runs `stardust gen-worth --decide 1` and saves `worth-SEED.bin`. Each
+   label is a node from inside a real search, where the search asks the model,
+   with its context (depth left, static score minus alpha, the evaluator's
+   uncertainty). The node is searched at its depth, at the shallower depth a
+   dead verdict would use, and 3 plies deeper: *safe* when searching it less
+   lands on the same side of alpha, *worthy* when the deeper search finds
+   something the normal one misses. About 67,000 labels an hour per core.
 2. Wait for at least one labelling notebook to finish. Then run the
    [training notebook](kaggle/worth-train.ipynb) on CPU (the model is small,
    and Kaggle's GPU queue can take hours). The launcher attaches completed

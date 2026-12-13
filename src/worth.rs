@@ -38,9 +38,27 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 
 pub const MAGIC: &[u8; 8] = b"SDWORTH3";
+/// Version 4: version 3 plus the search's context as inputs and two outputs,
+/// trained on labels that test the search's own decisions (`gen-worth --decide`).
+pub const MAGIC_V4: &[u8; 8] = b"SDWORTH4";
+/// Context inputs of a version 4 model.
+pub const CONTEXT: usize = 3;
+/// The first layer's sums for one position, before any context.
+pub type FirstLayer = [f32; MAX_LAYER];
 const MAGIC_V2: &[u8; 8] = b"SDWORTH2";
 const MAGIC_V1: &[u8; 8] = b"SDWORTH1";
-const MAX_LAYER: usize = 64;
+pub const MAX_LAYER: usize = 64;
+
+/// The search's context at a node, as a version 4 model reads it: depth left,
+/// static score minus alpha, and the evaluator's uncertainty, scaled to about
+/// one. `gen-worth --decide` stores the same three numbers with each label.
+pub fn context(depth: i32, margin: i32, uncertainty: i32) -> [f32; CONTEXT] {
+    [
+        depth as f32 / 10.0,
+        margin.clamp(-1000, 1000) as f32 / 400.0,
+        uncertainty.clamp(0, 1000) as f32 / 200.0,
+    ]
+}
 
 /// The version 3 network: its own input layer and two hidden layers.
 #[derive(Clone, Debug)]
@@ -54,8 +72,12 @@ pub struct Own {
     /// In memory [L1][L2].
     w2: Vec<f32>,
     b2: Vec<f32>,
+    /// Context weights, in memory [CONTEXT][L1] (version 4; empty before).
+    wc: Vec<f32>,
+    /// One output (version 3: worthy) or two (version 4: worthy, safe to reduce),
+    /// in memory [outputs][L2].
     w3: Vec<f32>,
-    b3: f32,
+    b3: Vec<f32>,
 }
 
 /// What the model says about a position.
@@ -76,8 +98,11 @@ pub struct Worth {
     pub threshold: f32,
     /// A position is dead below this (negative: never).
     pub dead: f32,
-    /// Version 3: a network of its own. Versions 1 and 2 use the fields below.
+    /// Version 3 and 4: a network of its own. Versions 1 and 2 use the fields below.
     pub own: Option<Own>,
+    /// Version 4: `dead` is the other way round, a lower bound on the probability
+    /// that a shallower search reaches the same verdict.
+    pub decides: bool,
     /// In memory [2H][K], so each active input adds one row.
     w1: Vec<f32>,
     b1: Vec<f32>,
@@ -88,7 +113,10 @@ pub struct Worth {
 impl Worth {
     pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
         if let Some(body) = data.strip_prefix(MAGIC.as_slice()) {
-            return Self::own_from_bytes(body);
+            return Self::own_from_bytes(body, false);
+        }
+        if let Some(body) = data.strip_prefix(MAGIC_V4.as_slice()) {
+            return Self::own_from_bytes(body, true);
         }
         let (body, v2) = match data.strip_prefix(MAGIC_V2.as_slice()) {
             Some(b) => (b, true),
@@ -127,6 +155,7 @@ impl Worth {
             threshold,
             dead,
             own: None,
+            decides: false,
             w1,
             b1: rest[..k].to_vec(),
             w2: rest[k..2 * k].to_vec(),
@@ -134,7 +163,7 @@ impl Worth {
         })
     }
 
-    fn own_from_bytes(body: &[u8]) -> Result<Self, String> {
+    fn own_from_bytes(body: &[u8], decides: bool) -> Result<Self, String> {
         let short = || "worth model too short".to_string();
         let u = |i: usize| -> Result<usize, String> {
             Ok(u32::from_le_bytes(body.get(i..i + 4).ok_or_else(short)?.try_into().unwrap())
@@ -144,6 +173,13 @@ impl Worth {
         let ft = Network::from_bytes(body.get(4..4 + n).ok_or_else(short)?)?;
         let at = 4 + n;
         let (l1, l2) = (u(at)?, u(at + 4)?);
+        let (ctx, at) = if decides { (u(at + 8)?, at + 4) } else { (0, at) };
+        if decides && ctx != CONTEXT {
+            return Err(format!(
+                "worth model has {ctx} context inputs, the engine gives {CONTEXT}"
+            ));
+        }
+        let outputs = if decides { 2 } else { 1 };
         let g = |i: usize| f32::from_le_bytes(body[i..i + 4].try_into().unwrap());
         let rest = body.get(at + 8..).ok_or_else(short)?;
         if rest.len() < 8 {
@@ -156,15 +192,20 @@ impl Worth {
             .iter()
             .map(|b| f32::from_le_bytes((&b[..]).try_into().unwrap()))
             .collect();
-        let inputs = 2 * ft.hidden;
-        let size = l1 * inputs + l1 + l2 * l1 + l2 + l2 + 1;
+        let inputs = 2 * ft.hidden + ctx;
+        let size = l1 * inputs + l1 + l2 * l1 + l2 + outputs * l2 + outputs;
         if l1 == 0 || l2 == 0 || l1 > MAX_LAYER || l2 > MAX_LAYER || f.len() != size {
             return Err("worth model has the wrong size".into());
         }
-        let mut w1 = vec![0.0; inputs * l1];
+        let board_inputs = 2 * ft.hidden;
+        let mut w1 = vec![0.0; board_inputs * l1];
+        let mut wc = vec![0.0; ctx * l1];
         for j in 0..l1 {
-            for i in 0..inputs {
+            for i in 0..board_inputs {
                 w1[i * l1 + j] = f[j * inputs + i];
+            }
+            for c in 0..ctx {
+                wc[c * l1 + j] = f[j * inputs + board_inputs + c];
             }
         }
         let mut at = l1 * inputs;
@@ -179,14 +220,15 @@ impl Worth {
         at += l2 * l1;
         let b2 = f[at..at + l2].to_vec();
         at += l2;
-        let w3 = f[at..at + l2].to_vec();
-        let b3 = f[at + l2];
+        let w3 = f[at..at + outputs * l2].to_vec();
+        let b3 = f[at + outputs * l2..].to_vec();
         Ok(Worth {
             hidden: ft.hidden,
             k: 0,
             threshold,
             dead,
-            own: Some(Own { ft, l1, l2, w1, b1, w2, b2, w3, b3 }),
+            own: Some(Own { ft, l1, l2, w1, b1, w2, b2, wc, w3, b3 }),
+            decides,
             w1: Vec::new(),
             b1: Vec::new(),
             w2: Vec::new(),
@@ -203,7 +245,7 @@ impl Worth {
     /// evaluator's for versions 1 and 2.
     pub fn probability(&self, acc: &Accumulator, board: &Board) -> f32 {
         if let Some(own) = &self.own {
-            return own.probability(acc, board);
+            return own.finish(&own.first(acc, board), &[0.0; CONTEXT])[0];
         }
         let (h, k) = (self.hidden, self.k);
         let mut a = [0f32; 64];
@@ -237,11 +279,36 @@ impl Worth {
     pub fn verdict(&self, acc: &Accumulator, board: &Board) -> Verdict {
         self.judge(self.probability(acc, board))
     }
+
+    /// Both probabilities of a version 3 or 4 model: worthy, and (version 4)
+    /// safe to search shallower.
+    pub fn probabilities(&self, first: &FirstLayer, context: &[f32; CONTEXT]) -> [f32; 2] {
+        self.own.as_ref().map_or([0.0; 2], |own| own.finish(first, context))
+    }
+
+    /// The verdict of a version 3 or 4 model from its first layer's sums (which
+    /// depend only on the position, so the search caches them) and the search's
+    /// context (used by version 4 only).
+    pub fn decide(&self, first: &FirstLayer, context: &[f32; CONTEXT]) -> Verdict {
+        let Some(own) = &self.own else { return Verdict::Unsure };
+        let [worthy, safe] = own.finish(first, context);
+        if !self.decides {
+            return self.judge(worthy);
+        }
+        if worthy >= self.threshold {
+            Verdict::Worthy
+        } else if safe >= self.dead {
+            Verdict::Dead
+        } else {
+            Verdict::Unsure
+        }
+    }
 }
 
 impl Own {
-    fn probability(&self, acc: &Accumulator, board: &Board) -> f32 {
-        let (h, l1, l2) = (self.ft.hidden, self.l1, self.l2);
+    /// The first layer's sums from the position alone.
+    pub fn first(&self, acc: &Accumulator, board: &Board) -> FirstLayer {
+        let (h, l1) = (self.ft.hidden, self.l1);
         let mut a = [0f32; MAX_LAYER];
         a[..l1].copy_from_slice(&self.b1);
         for (side, view) in [board.stm, !board.stm].into_iter().enumerate() {
@@ -256,6 +323,21 @@ impl Own {
                 }
             }
         }
+        a
+    }
+
+    /// The probabilities, from the first layer's sums and the context: worthy,
+    /// and (version 4) safe to search shallower.
+    fn finish(&self, first: &FirstLayer, context: &[f32; CONTEXT]) -> [f32; 2] {
+        let (l1, l2) = (self.l1, self.l2);
+        let mut a = *first;
+        if !self.wc.is_empty() {
+            for (c, &x) in context.iter().enumerate() {
+                for (s, w) in a[..l1].iter_mut().zip(&self.wc[c * l1..][..l1]) {
+                    *s += x * w;
+                }
+            }
+        }
         let mut b = [0f32; MAX_LAYER];
         b[..l2].copy_from_slice(&self.b2);
         for (i, &x) in a[..l1].iter().enumerate() {
@@ -266,8 +348,12 @@ impl Own {
                 }
             }
         }
-        let out = b[..l2].iter().zip(&self.w3).map(|(x, w)| x.max(0.0) * w).sum::<f32>() + self.b3;
-        1.0 / (1.0 + (-out).exp())
+        let mut out = [0f32; 2];
+        for (o, (bias, row)) in out.iter_mut().zip(self.b3.iter().zip(self.w3.chunks_exact(l2))) {
+            let z = b[..l2].iter().zip(row).map(|(x, w)| x.max(0.0) * w).sum::<f32>() + bias;
+            *o = 1.0 / (1.0 + (-z).exp());
+        }
+        out
     }
 }
 
@@ -288,6 +374,7 @@ pub fn generate(
     seed: u64,
     threads: usize,
     tree: usize,
+    decide: bool,
     evaluator: crate::eval::Evaluator,
 ) -> std::io::Result<()> {
     let file = Arc::new(Mutex::new(std::io::BufWriter::new(std::fs::File::create(out)?)));
@@ -311,7 +398,16 @@ pub fn generate(
                         {
                             break;
                         }
-                        if ply % 4 == 0 && !board.in_check() {
+                        if ply % 4 == 0 && !board.in_check() && decide {
+                            if let Some(rec) = decision_label(&mut probe, &board, &mut rng) {
+                                file.lock().unwrap().write_all(&rec).ok();
+                                let n = done.fetch_add(1, Relaxed) + 1;
+                                if n % 1000 == 0 {
+                                    file.lock().unwrap().flush().ok();
+                                    eprintln!("{n} positions");
+                                }
+                            }
+                        } else if ply % 4 == 0 && !board.in_check() {
                             // A position the search itself asks about: from a short
                             // search of this one, one of the nodes it would ask at.
                             let mut target = board;
@@ -323,7 +419,7 @@ pub fn generate(
                                 probe.sampling = false;
                                 let samples = std::mem::take(&mut probe.samples);
                                 if !samples.is_empty() {
-                                    target = samples[rng.below(samples.len())];
+                                    target = samples[rng.below(samples.len())].board;
                                 }
                             }
                             let stat = net
@@ -370,4 +466,53 @@ pub fn generate(
     });
     let mut f = file.lock().unwrap();
     f.flush()
+}
+
+/// A label that tests the search's own decisions at one of its nodes. A short
+/// search of `board` collects the nodes where the model would be asked; one is
+/// picked (each depth left equally likely, since deep nodes are rare but weigh
+/// the most) and searched from an empty table at its depth d, at the shallower
+/// depth a dead verdict would use, and 3 plies deeper. Relative to the node's
+/// alpha: *safe* when the shallower search lands on the same side as the deeper
+/// one (searching it less would not have changed the outcome), *worthy* when
+/// the deeper search rises above alpha and the normal one does not (something
+/// is hidden that pruning would lose).
+///
+/// Record: the position as usual; bytes 26-27 static score minus alpha (i16),
+/// byte 28 bits (1 safe, 2 worthy, 4 deeper search above alpha), bytes 29-30
+/// the evaluator's uncertainty (i16), byte 31 0x80 | depth.
+fn decision_label(probe: &mut Searcher, board: &Board, rng: &mut Rng) -> Option<[u8; RECORD]> {
+    probe.clear();
+    probe.sampling = true;
+    probe.search(board, &[], Limits { nodes: Some(20_000), ..Default::default() }, |_| {});
+    probe.sampling = false;
+    let samples = std::mem::take(&mut probe.samples);
+    let mut depths: Vec<i32> = samples.iter().map(|s| s.depth).collect();
+    depths.sort_unstable();
+    depths.dedup();
+    let depth = *depths.get(rng.below(depths.len().max(1)))?;
+    let at: Vec<_> = samples.iter().filter(|s| s.depth == depth).collect();
+    let s = *at[rng.below(at.len())];
+    // Long decided positions teach little.
+    if s.board.legal_moves().is_empty() || (s.margin.abs() > 2000 && rng.below(8) != 0) {
+        return None;
+    }
+    let mut search = |d: i32| {
+        probe.clear();
+        probe
+            .search(&s.board, &[], Limits { depth: Some(d.max(1)), ..Default::default() }, |_| {})
+            .score
+    };
+    let reduced = search(s.depth - 1 - (s.depth >= 6) as i32);
+    let normal = search(s.depth);
+    let deeper = search(s.depth + 3);
+    let above = |v: i32| v > s.alpha;
+    let safe = above(reduced) == above(deeper);
+    let worthy = above(deeper) && !above(normal);
+    let mut rec = record(&s.board, 0, 0.5)?;
+    rec[26..28].copy_from_slice(&(s.margin.clamp(-3000, 3000) as i16).to_le_bytes());
+    rec[28] = safe as u8 | (worthy as u8) << 1 | (above(deeper) as u8) << 2;
+    rec[29..31].copy_from_slice(&(s.uncertainty.clamp(0, 3000) as i16).to_le_bytes());
+    rec[31] = 0x80 | s.depth as u8;
+    Some(rec)
 }

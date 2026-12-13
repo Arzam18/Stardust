@@ -69,7 +69,18 @@ pub struct Report {
 /// Entries in each thread's evaluation cache (a power of two).
 const EVAL_CACHE: usize = 1 << 16;
 /// Entries in each thread's search-worthiness cache (a power of two).
-const WORTH_CACHE: usize = 1 << 16;
+const WORTH_CACHE: usize = 1 << 14;
+
+/// A node where the search asks the search-worthiness model, with its context.
+#[derive(Clone, Copy, Debug)]
+pub struct Sample {
+    pub board: Board,
+    pub depth: i32,
+    /// The node's alpha, and its static score minus alpha, for the side to move.
+    pub alpha: i32,
+    pub margin: i32,
+    pub uncertainty: i32,
+}
 const WORTH_MIN_DEPTH: i32 = 2;
 const WORTH_MAX_DEPTH: i32 = 10;
 const WORTH_DEPTHS: std::ops::RangeInclusive<i32> = WORTH_MIN_DEPTH..=WORTH_MAX_DEPTH;
@@ -132,7 +143,7 @@ pub struct Searcher {
     /// When set, every position the search-worthiness model would be asked
     /// about is kept here (for `gen-worth`, which labels them).
     pub sampling: bool,
-    pub samples: Vec<Board>,
+    pub samples: Vec<Sample>,
     keys: Vec<u64>,
     pv: Vec<Vec<Move>>,
     limits: Limits,
@@ -142,10 +153,10 @@ pub struct Searcher {
     aborted: bool,
     /// Raw evaluations by position hash; see `evaluate`.
     eval_cache: Vec<(u64, Eval)>,
-    /// The search-worthiness model's probability by position hash, and which
-    /// model filled it: positions recur every iteration, and the model's first
-    /// layer costs far more than the evaluator's output layer.
-    worth_cache: Vec<(u64, f32)>,
+    /// The search-worthiness model's first-layer sums by position hash, and
+    /// which model filled it: positions recur every iteration, and the first
+    /// layer costs far more than the rest (the context is added afterwards).
+    worth_cache: Vec<(u64, crate::worth::FirstLayer)>,
     worth_owner: usize,
     /// The network the cached scores came from (0 for the classic evaluation).
     cache_owner: usize,
@@ -188,7 +199,7 @@ impl Searcher {
             worth: None,
             worth_counts: [WorthCounts::default(); WORTH_BUCKETS],
             eval_cache: vec![(0, Eval { score: 0, uncertainty: 0 }); EVAL_CACHE],
-            worth_cache: vec![(0, 0.0); WORTH_CACHE],
+            worth_cache: vec![(0, [0.0; crate::worth::MAX_LAYER]); WORTH_CACHE],
             worth_owner: usize::MAX,
             cache_owner: usize::MAX,
             stop: Arc::new(AtomicBool::new(false)),
@@ -509,12 +520,17 @@ impl Searcher {
 
     /// The search-worthiness model's verdict on this position: worthy (prune
     /// nothing), dead (search shallower) or unsure.
-    fn verdict(&mut self, board: &Board, ply: usize) -> crate::worth::Verdict {
+    fn verdict(
+        &mut self,
+        board: &Board,
+        ply: usize,
+        context: &[f32; crate::worth::CONTEXT],
+    ) -> crate::worth::Verdict {
         use crate::worth::Verdict;
         let Some(w) = self.worth.clone() else { return Verdict::Unsure };
         let slot = board.hash as usize & (WORTH_CACHE - 1);
-        if self.worth_cache[slot].0 == board.hash {
-            return w.judge(self.worth_cache[slot].1);
+        if w.own.is_some() && self.worth_cache[slot].0 == board.hash {
+            return w.decide(&self.worth_cache[slot].1, context);
         }
         if let Some(own) = &w.own {
             let known = (0..=ply).rev().find(|&p| self.worth_ready[p]).expect("the root is ready");
@@ -524,9 +540,9 @@ impl Searcher {
                 own.ft.update(&prev[p - 1], old, new, &mut next[0], &mut self.worth_refresh);
                 self.worth_ready[p] = true;
             }
-            let p = w.probability(&self.worth_acc[ply], board);
-            self.worth_cache[slot] = (board.hash, p);
-            return w.judge(p);
+            let first = own.first(&self.worth_acc[ply], board);
+            self.worth_cache[slot] = (board.hash, first);
+            return w.decide(&first, context);
         }
         let Evaluator::Nnue(net) = &self.evaluator else { return Verdict::Unsure };
         if net.hidden != w.hidden {
@@ -711,10 +727,17 @@ impl Searcher {
         let asked =
             ply > 0 && !pv_node && !in_check && excluded.is_none() && WORTH_DEPTHS.contains(&depth);
         if asked && self.sampling && self.samples.len() < 1 << 16 {
-            self.samples.push(*board);
+            self.samples.push(Sample {
+                board: *board,
+                depth,
+                alpha,
+                margin: eval.score - alpha,
+                uncertainty: eval.uncertainty,
+            });
         }
         if asked && self.worth.is_some() {
-            let verdict = self.verdict(board, ply);
+            let context = crate::worth::context(depth, eval.score - alpha, eval.uncertainty);
+            let verdict = self.verdict(board, ply, &context);
             let counts = &mut self.worth_counts[(depth - WORTH_MIN_DEPTH) as usize];
             match verdict {
                 crate::worth::Verdict::Worthy => {

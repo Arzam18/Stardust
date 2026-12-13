@@ -24,8 +24,8 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   score-games         score fen|result lines from standard input with Stardust's search:
                       --out --nodes --threads --net (quiet positions, binary)
   convert             text positions to binary: --data (- for standard input) --out
-  worth-eval          search-worthiness probability of --fen with --worth
-  gen-worth           search-worthiness labels: --out --count --depth --shallow --seed --threads --tree --net
+  worth-eval          search-worthiness probability of --fen with --worth (version 4: --depth --margin --uncertainty)
+  gen-worth           search-worthiness labels: --out --count --depth --shallow --seed --threads --tree --decide --net
   train-nnue          --data --out --hidden --epochs --threads --kings flat|buckets
   nnue-loss           loss of --net on the first --count positions of --data (.bin)
   learn-pruning       as gen-positions, plus --rate; --games counts pairs
@@ -139,6 +139,7 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             o.get("seed", 1)?,
             o.get("threads", 1usize)?,
             o.get("tree", 75usize)?,
+            o.get("decide", 0usize)? > 0,
             o.evaluator("net")?,
         )
         .map_err(|e| e.to_string()),
@@ -151,6 +152,18 @@ fn run(cmd: &str, o: &Options) -> CliResult {
                 Some(own) => own.ft.refresh(&board),
                 None => o.evaluator("net")?.network().ok_or("needs an NNUE")?.refresh(&board),
             };
+            if let (true, Some(own)) = (w.decides, &w.own) {
+                // Version 4: both outputs, in the context given.
+                let context = stardust::worth::context(
+                    o.get("depth", 6)?,
+                    o.get("margin", 0)?,
+                    o.get("uncertainty", 0)?,
+                );
+                let [worthy, safe] = w.probabilities(&own.first(&acc, &board), &context);
+                let verdict = w.decide(&own.first(&acc, &board), &context);
+                println!("worthy {worthy:.6} safe {safe:.6} {verdict:?}");
+                return Ok(());
+            }
             let p = w.probability(&acc, &board);
             println!("{p:.6} {:?}", w.judge(p));
             Ok(())

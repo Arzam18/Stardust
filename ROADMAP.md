@@ -29,8 +29,10 @@ The goal is to stand level with Stockfish at full strength. That is roughly a 40
 - [x] First GPU model (238k game-position labels): −82 ± 21 in 600 games at 50 ms. It flags 46% of positions worthy (no pruning there) and only 2% dead, so it costs pruning and buys no depth
 - [ ] Tune the worthy and dead thresholds by match, not by recall (#4): every training run now screens six versions, from today's to dead-only
 - [ ] Inference speed: up to 3.7× fewer nodes per second in endgames with the model on (#11)
-- [ ] Verdict statistics in each search (#22), to see what it actually prunes
-- [ ] Search context as inputs: depth left, margin to alpha, evaluator uncertainty (#21)
+- [x] Decision labels: nodes from real searches, testing the actual verdicts (is searching less safe? does deeper find more?), about 8× the labels per hour (`gen-worth --decide 1`)
+- [x] Search context as inputs: depth left, margin to alpha, evaluator uncertainty (#21); model version 4 has two outputs, worthy and safe
+- [x] Verdict statistics after each search (#26)
+- [x] Cache the model's first layer by position (#11): 2× faster with a model in endgames
 - [ ] Faster inference, so it can be asked at more nodes (#11)
 - [ ] Widen where it acts: deeper nodes (now 2 to 10 plies), and move-level verdicts for late moves
 - [ ] Build the winning model into the binary (like `nets/stardust.nnue`) once it passes at 60+0.6
