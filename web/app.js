@@ -7,6 +7,8 @@ import { GRADES, accuracy, grade, icon, openingName, ratingFor, winChance } from
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 // Measured natively, see the README. In a browser it is somewhat weaker.
 const BOT = 'Stardust', RATING = '~3300';
+// Counts an event in GoatCounter (loaded in index.html). Does nothing if it is blocked.
+const track = name => { try { window.goatcounter?.count({ path: name, title: name, event: true }); } catch {} };
 // Minutes and seconds added per move.
 const TIMES = [
   ['Bullet', 'bullet', [[1, 0], [1, 1], [2, 1]]],
@@ -673,6 +675,7 @@ function finish() {
   const r = game.result.score, mine = token;
   const how = r === '1/2-1/2' ? 'draw' : (r === '1-0') === (game.color === 'w') ? 'won' : 'lost';
   pick({ draw: 'draw', won: 'lost', lost: 'won' }[how]);
+  track(game.result.text.endsWith('resignation') ? 'game-resigned' : `game-${how}`);
   // The losing king fades to half its pixels.
   const loser = how === 'draw' ? null : (r === '1-0' ? 'b' : 'w');
   if (loser) document.querySelector(`.piece[data-code=${loser}k]`)?.classList.add('fallen');
@@ -851,6 +854,7 @@ async function begin(g) {
 function newGame(opts) {
   const color = opts.side === 'r' ? (Math.random() < .5 ? 'w' : 'b') : opts.side;
   begin({ moves: [], color, side: opts.side, time: opts.time, inc: opts.inc ?? 0, clocks: { w: opts.time * 60000, b: opts.time * 60000 }, result: null });
+  track('game-start');
 }
 // ---- Board input ----
 function squareAt(e) {
@@ -984,7 +988,7 @@ const openReview = async () => {
   show(0);
 };
 $('review').onclick = $('reviewBtn').onclick = openReview;
-$('startReview').onclick = () => { tab = 'moves'; show(1); };
+$('startReview').onclick = () => { tab = 'moves'; show(1); track('game-review'); };
 $('backToGame').onclick = () => show(line.own.base);
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; draw(); });
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
@@ -1013,6 +1017,7 @@ $('undo').onclick = async () => {
   try { if (await refresh(mine)) { persist(); draw(); requestEval(); } } catch (e) { game.moves = keep; showError(e); }
 };
 $('hint').onclick = async () => {
+  track('hint');
   if (!game.result) game.helped = true;
   const mine = token, h = here(), key = keyOf(h);
   try {
