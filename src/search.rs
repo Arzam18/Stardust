@@ -81,6 +81,20 @@ pub struct Sample {
     pub margin: i32,
     pub uncertainty: i32,
 }
+
+/// What a node's search returned, recorded while sampling: with the window it
+/// was searched in, the score is exact, a lower bound or an upper bound.
+#[derive(Clone, Copy, Debug)]
+pub struct NodeResult {
+    pub hash: u64,
+    pub depth: i8,
+    pub bound: Bound,
+    pub score: i32,
+}
+/// Node results are kept up to this remaining depth.
+pub const RESULT_MAX_DEPTH: i32 = 16;
+const MAX_RESULTS: usize = 1 << 23;
+const MAX_SAMPLES: usize = 1 << 18;
 const WORTH_MIN_DEPTH: i32 = 2;
 const WORTH_MAX_DEPTH: i32 = 10;
 const WORTH_DEPTHS: std::ops::RangeInclusive<i32> = WORTH_MIN_DEPTH..=WORTH_MAX_DEPTH;
@@ -144,6 +158,10 @@ pub struct Searcher {
     /// about is kept here (for `gen-worth`, which labels them).
     pub sampling: bool,
     pub samples: Vec<Sample>,
+    /// While sampling, what every node at remaining depth 1..=RESULT_MAX_DEPTH returned.
+    pub results: Vec<NodeResult>,
+    /// Each node's remaining depth once extensions and hindsight are applied.
+    node_depth: [i32; MAX_PLY + 2],
     keys: Vec<u64>,
     pv: Vec<Vec<Move>>,
     limits: Limits,
@@ -224,6 +242,8 @@ impl Searcher {
             worth_refresh: RefreshCache::default(),
             sampling: false,
             samples: Vec::new(),
+            results: Vec::new(),
+            node_depth: [0; MAX_PLY + 2],
             keys: Vec::new(),
             pv: vec![Vec::new(); MAX_PLY + 2],
             limits: Limits::default(),
@@ -624,7 +644,42 @@ impl Searcher {
         h
     }
 
+    #[inline(always)]
     fn negamax(
+        &mut self,
+        board: &Board,
+        alpha: i32,
+        beta: i32,
+        depth: i32,
+        ply: usize,
+        cut_node: bool,
+    ) -> i32 {
+        if !self.sampling {
+            return self.node(board, alpha, beta, depth, ply, cut_node);
+        }
+        self.node_depth[ply] = 0;
+        let s = self.node(board, alpha, beta, depth, ply, cut_node);
+        let d = self.node_depth[ply];
+        if !self.aborted
+            && ply > 0
+            && (1..=RESULT_MAX_DEPTH).contains(&d)
+            && self.excluded[ply].is_none()
+            && !is_mate(s)
+            && self.results.len() < MAX_RESULTS
+        {
+            let bound = if s >= beta {
+                Bound::Lower
+            } else if s <= alpha {
+                Bound::Upper
+            } else {
+                Bound::Exact
+            };
+            self.results.push(NodeResult { hash: board.hash, depth: d as i8, bound, score: s });
+        }
+        s
+    }
+
+    fn node(
         &mut self,
         board: &Board,
         mut alpha: i32,
@@ -638,6 +693,7 @@ impl Searcher {
         if in_check {
             depth += 1;
         }
+        self.node_depth[ply] = depth;
         if depth <= 0 {
             return self.quiesce(board, alpha, beta, ply);
         }
@@ -720,13 +776,14 @@ impl Searcher {
                 depth -= 1;
             }
         }
+        self.node_depth[ply] = depth;
 
         // Search-worthiness, asked once per shallow non-PV node: a worthy position
         // below alpha has nothing pruned; a dead one is searched shallower.
         let mut worthy = false;
         let asked =
             ply > 0 && !pv_node && !in_check && excluded.is_none() && WORTH_DEPTHS.contains(&depth);
-        if asked && self.sampling && self.samples.len() < 1 << 16 {
+        if asked && self.sampling && self.samples.len() < MAX_SAMPLES {
             self.samples.push(Sample {
                 board: *board,
                 depth,

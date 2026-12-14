@@ -374,7 +374,7 @@ pub fn generate(
     seed: u64,
     threads: usize,
     tree: usize,
-    decide: bool,
+    decide: usize,
     evaluator: crate::eval::Evaluator,
 ) -> std::io::Result<()> {
     let file = Arc::new(Mutex::new(std::io::BufWriter::new(std::fs::File::create(out)?)));
@@ -398,7 +398,18 @@ pub fn generate(
                         {
                             break;
                         }
-                        if ply % 4 == 0 && !board.in_check() && decide {
+                        if ply % 8 == 0 && !board.in_check() && decide >= 2 {
+                            let recs = harvest(&mut probe, &board, depth, &mut rng);
+                            let mut f = file.lock().unwrap();
+                            for rec in &recs {
+                                f.write_all(rec).ok();
+                            }
+                            f.flush().ok();
+                            drop(f);
+                            let n = done.fetch_add(recs.len(), Relaxed) + recs.len();
+                            eprintln!("{n} positions");
+                        } else if decide >= 2 {
+                        } else if ply % 4 == 0 && !board.in_check() && decide == 1 {
                             if let Some(rec) = decision_label(&mut probe, &board, &mut rng) {
                                 file.lock().unwrap().write_all(&rec).ok();
                                 let n = done.fetch_add(1, Relaxed) + 1;
@@ -515,4 +526,102 @@ fn decision_label(probe: &mut Searcher, board: &Board, rng: &mut Rng) -> Option<
     rec[29..31].copy_from_slice(&(s.uncertainty.clamp(0, 3000) as i16).to_le_bytes());
     rec[31] = 0x80 | s.depth as u8;
     Some(rec)
+}
+
+/// Decision labels for every node one deep search asks about. The root is
+/// searched to `depth`, never less than 16: iterative deepening visits the same nodes
+/// again and again, each time searching them deeper, so for a node asked at
+/// remaining depth d the search itself has found what d-1 (or d-2), d and d+3
+/// or deeper make of it. A node's result is exact or a bound; a label is kept
+/// only where every result decides whether the node ends above the alpha it
+/// was asked with, and where the results at one depth agree.
+/// Labels kept per remaining depth from one search.
+const PER_DEPTH: usize = 150;
+
+fn harvest(probe: &mut Searcher, board: &Board, depth: i32, rng: &mut Rng) -> Vec<[u8; RECORD]> {
+    use crate::tt::Bound;
+    use std::collections::HashMap;
+    probe.clear();
+    probe.sampling = true;
+    let limits =
+        Limits { depth: Some(depth.max(16)), nodes: Some(80_000_000), ..Default::default() };
+    probe.search(board, &[], limits, |_| {});
+    probe.sampling = false;
+    let mut samples = std::mem::take(&mut probe.samples);
+    let results = std::mem::take(&mut probe.results);
+    // In random order, so the cap per depth below takes an even spread.
+    for i in (1..samples.len()).rev() {
+        samples.swap(i, rng.below(i + 1));
+    }
+    let mut by_hash: HashMap<u64, Vec<crate::search::NodeResult>> = HashMap::new();
+    for s in &samples {
+        by_hash.entry(s.board.hash).or_default();
+    }
+    for r in results {
+        if let Some(v) = by_hash.get_mut(&r.hash) {
+            v.push(r);
+        }
+    }
+    // Does a result say whether the node ends above alpha? (None: it cannot tell.)
+    let above = |r: &crate::search::NodeResult, alpha: i32| match r.bound {
+        Bound::Exact => Some(r.score > alpha),
+        Bound::Lower if r.score > alpha => Some(true),
+        Bound::Upper if r.score <= alpha => Some(false),
+        _ => None,
+    };
+    // The one answer the results at depth `d` give, if they give one.
+    let at = |v: &[crate::search::NodeResult], d: i32, alpha: i32| {
+        let mut answer = None;
+        for r in v.iter().filter(|r| r.depth as i32 == d) {
+            match (answer, above(r, alpha)) {
+                (_, None) => {}
+                (None, a) => answer = a,
+                (Some(x), Some(y)) if x != y => return Err(()),
+                _ => {}
+            }
+        }
+        Ok(answer)
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut per_depth = [0usize; 64];
+    let mut out = Vec::new();
+    for s in &samples {
+        // Shallow nodes far outnumber deep ones: at most this many of each depth.
+        if per_depth[s.depth as usize] >= PER_DEPTH || !seen.insert((s.board.hash, s.depth)) {
+            continue;
+        }
+        // Long decided positions teach little.
+        if s.margin.abs() > 2000 && rng.below(8) != 0 {
+            continue;
+        }
+        let v = &by_hash[&s.board.hash];
+        let d = s.depth;
+        let Ok(Some(normal)) = at(v, d, s.alpha) else { continue };
+        let reduced_depth = d - 1 - (d >= 6) as i32;
+        let Ok(Some(reduced)) = at(v, reduced_depth, s.alpha) else { continue };
+        // The deepest depth at least 3 beyond that settles it.
+        let mut deeper = None;
+        for e in (d + 3..=crate::search::RESULT_MAX_DEPTH).rev() {
+            match at(v, e, s.alpha) {
+                Ok(Some(x)) => {
+                    deeper = Some(x);
+                    break;
+                }
+                Ok(None) => {}
+                Err(()) => break,
+            }
+        }
+        let Some(deeper) = deeper else { continue };
+        let safe = reduced == deeper;
+        let worthy = deeper && !normal;
+        let Some(mut rec) = record(&s.board, 0, 0.5) else { continue };
+        rec[26..28].copy_from_slice(&(s.margin.clamp(-3000, 3000) as i16).to_le_bytes());
+        rec[28] = safe as u8 | (worthy as u8) << 1 | (deeper as u8) << 2;
+        rec[29..31].copy_from_slice(&(s.uncertainty.clamp(0, 3000) as i16).to_le_bytes());
+        // 0xC0: a decision label harvested from a search tree.
+        rec[31] = 0xC0 | d as u8;
+        per_depth[d as usize] += 1;
+        out.push(rec);
+    }
+    out
 }

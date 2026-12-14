@@ -38,36 +38,42 @@ select **Save Version → Save & Run All**. Use a new seed for a different month
 
 ## Train the search-worthiness model (first priority)
 
-This model is the project's main lever: worthy positions are never pruned and dead ones are searched shallower, so its value is the depth it buys. It gets most of the CPU (4 of Kaggle's 5 slots label for it).
+This model is the project's main lever: worthy positions are never pruned and dead ones are searched shallower, so its value is the depth it buys. It gets most of the CPU: one Kaggle slot runs rounds, the other four harvest labels.
 
 The worth model predicts which shallow searches are likely to miss large
 improvements over their initial score. This is a separate model and label
 format, not another source of evaluation-network positions.
 
-1. Run the [labelling notebook](kaggle/worth.ipynb) on CPU with distinct seeds.
-   It runs `stardust gen-worth --decide 1` and saves `worth-SEED.bin`. Each
-   label is a node from inside a real search, where the search asks the model,
-   with its context (depth left, static score minus alpha, the evaluator's
-   uncertainty). The node is searched at its depth, at the shallower depth a
-   dead verdict would use, and 3 plies deeper: *safe* when searching it less
-   lands on the same side of alpha, *worthy* when the deeper search finds
-   something the normal one misses. About 67,000 labels an hour per core.
-2. Wait for at least one labelling notebook to finish. Then run the
-   [training notebook](kaggle/worth-train.ipynb) on CPU (the model is small,
-   and Kaggle's GPU queue can take hours). The launcher attaches completed
-   `stardust-worth-*` notebooks as inputs, plus the `stardust-worth-labels`
-   dataset of labels made elsewhere (`launch.py worth-data FILE...`). The
-   notebook trains one model with `kaggle/train_worth.py`, writes versions with
-   different worthy and dead thresholds (`GRID`), screens each against the same
-   engine without the model at 10+0.1, and plays the best at 60+0.6 for the
-   rest of the session. Verdicts are in the log and `results.txt`; the winner
-   is `stardust.worth`.
+The model improves in **rounds** of about six hours, each judged against the last:
+
+1. **Harvest labels** ([labelling notebook](kaggle/worth.ipynb), `launch.py harvest SEED...`,
+   2 hours on CPU). `stardust gen-worth --decide 2` searches positions from
+   self-play games to depth 16 or more and labels every node in the tree where
+   the search asks the model (non-PV, not in check, depth 2 to 10), with its
+   context (depth left, static score minus alpha, the evaluator's uncertainty).
+   Iterative deepening visits the same nodes again and again, each time
+   deeper, so the search itself has already found what the node gives
+   shallower, at its depth, and 3 or more plies deeper: *safe* when searching it
+   less lands on the same side of alpha, *worthy* when the deeper result rises
+   above alpha and the normal one does not. Results that are only bounds and
+   cannot tell are left out. At most 150 labels per depth per search, one per
+   position and depth. About 4 million labels an hour per core, 65 times the
+   older `--decide 1` labels (one node per search, searched again three times
+   from an empty table). Harvested labels are tagged `0xC0 | depth` in byte 31
+   and are never trained together with the older kinds.
+2. **Run a round** ([round notebook](kaggle/worth-round.ipynb),
+   `launch.py worth-round N`). It harvests for another hour itself, trains on
+   its own labels and every finished `stardust-harvest-*` and earlier round (at
+   most 30 million, 40 minutes), screens three threshold versions against no
+   model at 10+0.1, then plays the best at 60+0.6 against round N-1's champion
+   and against no model. `results.txt` has the results; `best.worth` is the
+   champion after the round.
 
 ```bash
-python3 kaggle/launch.py worth 1 2 3
-python3 kaggle/launch.py status
-# After at least one label run completes:
-python3 kaggle/launch.py worth-train
+python3 kaggle/launch.py harvest 1 2 3
+python3 kaggle/launch.py worth-round 1
+# Later rounds, once the last one completes:
+python3 kaggle/launch.py worth-round 2
 ```
 
 For manual runs, turn **Internet** on in both notebooks. For `worth.ipynb`,

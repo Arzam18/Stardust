@@ -58,14 +58,35 @@ def main():
                          "(e.g. 0.5:0.02,0:0.05; recall 0 turns worthy off), written as OUT.r50-d2 and so on")
     ap.add_argument("--patience", type=int, default=8,
                     help="stop after this many epochs without a better held-out loss")
+    ap.add_argument("--max-labels", type=int, default=0, help="use at most this many labels, picked at random (0: all)")
+    ap.add_argument("--epoch-size", type=int, default=2_000_000,
+                    help="labels per epoch: the held-out loss is checked this often")
+    ap.add_argument("--minutes", type=float, default=0, help="stop training after this long (0: no limit)")
     args = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
 
-    raw = np.concatenate([np.fromfile(p, dtype=np.uint8) for p in args.data.split(",")])
-    rec = torch.from_numpy(raw[: len(raw) - len(raw) % RECORD].reshape(-1, RECORD).copy())
     # Byte 31: 0x80 | depth for decision labels; the short search's depth for
-    # score labels; 0 for the oldest static-score labels, never used.
+    # score labels; 0 for the oldest static-score labels, never used. Files are
+    # read through memory maps and, with --max-labels, the same random share of
+    # each is kept (of the best kind present), so harvests larger than memory train.
+    maps = [np.memmap(p, dtype=np.uint8, mode="r") for p in args.data.split(",")]
+    maps = [m[: len(m) - len(m) % RECORD].reshape(-1, RECORD) for m in maps if len(m) >= RECORD]
+    tags = [np.asarray(m[:, 31]) for m in maps]
+    floor = 0xC0 if any((t >= 0xC0).any() for t in tags) else 0x80 if any((t >= 0x80).any() for t in tags) else 0
+    rows = [np.flatnonzero(t >= floor) for t in tags]
+    total = sum(len(r) for r in rows)
+    share = min(1.0, args.max_labels / total) if args.max_labels and total else 1.0
+    rng = np.random.default_rng(2)
+    rows = [r if share >= 1 else np.sort(rng.choice(r, int(len(r) * share), replace=False)) for r in rows]
+    rec = torch.from_numpy(np.concatenate([np.asarray(m[r]) for m, r in zip(maps, rows)]))
+    del maps, tags
     decisions = rec[:, 31] >= 0x80
+    # 0xC0 | depth: decision labels harvested from whole search trees (gen-worth
+    # --decide 2), measured in the search as it runs; never mixed with the rest.
+    harvested = rec[:, 31] >= 0xC0
+    if harvested.any():
+        print(f"{int((~harvested).sum()):,} other labels left out: harvested ones are used", flush=True)
+        decisions = harvested
     if decisions.any():
         print(f"{int((~decisions).sum()):,} score labels left out: decision labels are used", flush=True)
         rec = rec[decisions]
@@ -74,7 +95,7 @@ def main():
         safe = (bits & 1 > 0).float()
         labels = torch.stack([worthy, safe], 1)
         risky = safe == 0
-        depth = (rec[:, 31].int() & 0x7F).float()
+        depth = (rec[:, 31].int() & 0x3F).float()
         # The engine's worth::context: depth / 10, margin / 400, uncertainty / 200.
         ctx = torch.stack([depth / 10, i16(rec, 26).clamp(-1000, 1000) / 400,
                            i16(rec, 29).clamp(0, 1000) / 200], 1)
@@ -122,7 +143,8 @@ def main():
 
     n = len(rec)
     perm = torch.randperm(n, generator=torch.Generator().manual_seed(1))
-    held, train = perm[: max(n // 20, 1)], perm[max(n // 20, 1):]
+    n_held = min(max(n // 20, 1), 200_000)
+    held, train = perm[:n_held], perm[n_held:]
     sizes = [2 * width + contexts] + [int(x) for x in args.layers.split(",") if x] + [outputs]
     assert len(sizes) == 4, "--layers takes two sizes, such as 32,32"
     head = []
@@ -157,7 +179,7 @@ def main():
     best, best_state, stale = float("inf"), None, 0
     start = time.time()
     for epoch in range(1, args.epochs + 1):
-        order = train[torch.randperm(len(train))]
+        order = train[torch.randperm(len(train))][: args.epoch_size]
         for i in range(0, len(order), args.batch):
             idx = order[i : i + args.batch]
             loss = torch.nn.functional.binary_cross_entropy_with_logits(
@@ -179,6 +201,9 @@ def main():
         print(f"epoch {epoch}: held-out loss {loss:.4f}{' (best)' if loss == best else ''}, worthy threshold {t:.3f} "
               f"flags {(p[:, 0] >= t).float().mean().item() * 100:.0f}% of positions ({time.time() - start:.0f} s)",
               flush=True)
+        if args.minutes and time.time() - start > args.minutes * 60:
+            print("stopping: out of time", flush=True)
+            break
         if stale >= args.patience:
             print(f"stopping: no better for {stale} epochs", flush=True)
             break

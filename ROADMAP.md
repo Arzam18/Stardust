@@ -30,6 +30,8 @@ The goal is to stand level with Stockfish at full strength. That is roughly a 40
 - [ ] Tune the worthy and dead thresholds by match, not by recall (#4): every training run now screens six versions, from today's to dead-only
 - [ ] Inference speed: up to 3.7× fewer nodes per second in endgames with the model on (#11)
 - [x] Decision labels: nodes from real searches, testing the actual verdicts (is searching less safe? does deeper find more?), about 8× the labels per hour (`gen-worth --decide 1`)
+- [x] Harvested labels: every asked node of a depth-16+ search, judged by the same search's own shallower and 3+ deeper results, about 4M labels an hour per core (`gen-worth --decide 2`)
+- [x] Rounds of about six hours, each model played against the last champion at 60+0.6 (`launch.py worth-round N`)
 - [x] Search context as inputs: depth left, margin to alpha, evaluator uncertainty (#21); model version 4 has two outputs, worthy and safe
 - [x] Verdict statistics after each search (#26)
 - [x] Cache the model's first layer by position (#11): 2× faster with a model in endgames

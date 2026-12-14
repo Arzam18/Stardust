@@ -25,7 +25,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
                       --out --nodes --threads --net (quiet positions, binary)
   convert             text positions to binary: --data (- for standard input) --out
   worth-eval          search-worthiness probability of --fen with --worth (version 4: --depth --margin --uncertainty)
-  gen-worth           search-worthiness labels: --out --count --depth --shallow --seed --threads --tree --decide --net
+  gen-worth           search-worthiness labels: --out --count --depth --shallow --seed --threads --tree --decide (2: harvest trees) --net
   train-nnue          --data --out --hidden --epochs --threads --kings flat|buckets
   nnue-loss           loss of --net on the first --count positions of --data (.bin)
   learn-pruning       as gen-positions, plus --rate; --games counts pairs
@@ -139,7 +139,7 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             o.get("seed", 1)?,
             o.get("threads", 1usize)?,
             o.get("tree", 75usize)?,
-            o.get("decide", 0usize)? > 0,
+            o.get("decide", 0usize)?,
             o.evaluator("net")?,
         )
         .map_err(|e| e.to_string()),

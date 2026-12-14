@@ -4,7 +4,9 @@
     python3 kaggle/launch.py gen    SEED...      # start one self-play notebook per seed (CPU)
     python3 kaggle/launch.py games  SEED...      # score a month of Lichess games with Stardust (CPU)
     python3 kaggle/launch.py tune                # retune the 41 search settings (CPU)
-    python3 kaggle/launch.py worth  [SEED...]    # search-worthiness labels: depth 12 against depth 6 (CPU)
+    python3 kaggle/launch.py worth  [SEED...]    # search-worthiness labels, harvested from depth-16+ searches (CPU)
+    python3 kaggle/launch.py harvest [SEED...]   # the same, named stardust-harvest-SEED: only these feed rounds
+    python3 kaggle/launch.py worth-round N       # label, train, screen and play round N against round N-1 (CPU)
     python3 kaggle/launch.py worth-data FILE...  # upload search-worthiness labels made elsewhere
     python3 kaggle/launch.py worth-train         # train on every label so far, then screen thresholds
                                                  # and play the best at 60+0.6 (CPU)
@@ -116,6 +118,18 @@ elif what == "worth":
     for seed in sys.argv[2:] or ["1"]:
         push(f"stardust-worth-{seed}", f"stardust-worth-{seed}",
              notebook("worth.ipynb", {"SEED": int(seed)}), gpu=False)
+elif what == "harvest":
+    for seed in sys.argv[2:] or ["1"]:
+        push(f"stardust-harvest-{seed}", f"stardust-harvest-{seed}",
+             notebook("worth.ipynb", {"SEED": int(seed), "DECIDE": 2}), gpu=False)
+elif what == "worth-round":
+    # Round N: the last round (its champion and labels) and every finished harvest.
+    n = int(sys.argv[2])
+    done = lambda k: "COMPLETE" in kaggle("kernels", "status", k)
+    kernels = [k for k in mine("stardust-harvest-") if done(k)]
+    rounds = [k for k in mine("stardust-worth-round-") if int(k.rsplit("-", 1)[1]) < n and done(k)]
+    push(f"stardust-worth-round-{n}", f"stardust-worth-round-{n}",
+         notebook("worth-round.ipynb", {"ROUND": n}), gpu=False, kernels=kernels + rounds)
 elif what == "worth-train":
     # One model from the labels of every finished worth notebook.
     done = [k for k in mine("stardust-worth-") if not k.endswith("-train") and "COMPLETE" in kaggle("kernels", "status", k)]
