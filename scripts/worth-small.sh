@@ -10,7 +10,7 @@
 # Without arguments it trains on $OUT/harvest-*.bin (OUT defaults to
 # data/worth-small). To make more:
 #   target/release/stardust gen-worth --out data/worth-small/harvest-2.bin \
-#       --count 3000000 --depth 16 --decide 2 --threads 1 --seed 502
+#       --count 1000000 --depth 16 --decide 3 --threads 1 --seed 502
 # Writes data/worth-small/small.worth (and threshold versions next to it), then
 # checks how many nodes each needs to reach depth 13 with and without it.
 set -e
@@ -26,5 +26,5 @@ OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 nice -n 10 $PY kaggle/train_worth.py --data 
     --epochs 1000 --patience 5 --epoch-size 500000 --minutes ${MINUTES:-30} \
     --recall 0.5 --dead-miss 0.1 --grid 0.3:0.05,0:0.1,0.3:0.2
 for v in $OUT/small.worth $OUT/small.worth.r*; do
-    echo "$(basename $v): $(nice -n 10 target/release/stardust depth-check --worth $v --depth 13 --count ${COUNT:-40} | tail -1)"
+    echo "$(basename $v): $(nice -n 10 target/release/stardust depth-check --worth $v --depth 13 --count ${COUNT:-100} --seed 7 | tail -2 | tr "\n" " ")"
 done | tee $OUT/depth-check.txt

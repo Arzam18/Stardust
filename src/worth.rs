@@ -399,7 +399,11 @@ pub fn generate(
                             break;
                         }
                         if ply % 8 == 0 && !board.in_check() && decide >= 2 {
-                            let recs = harvest(&mut probe, &board, depth, &mut rng);
+                            let recs = if decide >= 3 {
+                                probed(&mut probe, &board, depth)
+                            } else {
+                                harvest(&mut probe, &board, depth, &mut rng)
+                            };
                             let mut f = file.lock().unwrap();
                             for rec in &recs {
                                 f.write_all(rec).ok();
@@ -538,6 +542,45 @@ fn decision_label(probe: &mut Searcher, board: &Board, rng: &mut Rng) -> Option<
 /// Labels kept per remaining depth from one search.
 const PER_DEPTH: usize = 150;
 
+/// Labels from nodes probed inside one search (`--decide 3`): each was met by
+/// the search and searched there shallower, at its depth and 3 deeper, with the
+/// same window and table, so the labels describe the nodes the model will see.
+fn probed(probe: &mut Searcher, board: &Board, depth: i32) -> Vec<[u8; RECORD]> {
+    probe.clear();
+    probe.probing = 64;
+    probe.probe_cap = 40;
+    let limits =
+        Limits { depth: Some(depth.max(16)), nodes: Some(40_000_000), ..Default::default() };
+    let report = probe.search(board, &[], limits, |_| {});
+    probe.probing = 0;
+    let mut out = Vec::new();
+    for p in std::mem::take(&mut probe.probes) {
+        let s = p.sample;
+        let safe = p.reduced == p.deeper;
+        let worthy = p.deeper && !p.normal;
+        let Some(mut rec) = record(&s.board, 0, 0.5) else { continue };
+        rec[26..28].copy_from_slice(&(s.margin.clamp(-3000, 3000) as i16).to_le_bytes());
+        rec[28] = safe as u8 | (worthy as u8) << 1 | (p.deeper as u8) << 2;
+        rec[29..31].copy_from_slice(&(s.uncertainty.clamp(0, 3000) as i16).to_le_bytes());
+        rec[31] = 0xC0 | s.depth as u8;
+        out.push(rec);
+    }
+    if std::env::var_os("STARDUST_HARVEST_STATS").is_some() {
+        let n = out.len().max(1) as f64;
+        let risky = out.iter().filter(|r| r[28] & 1 == 0).count() as f64;
+        let worthy = out.iter().filter(|r| r[28] & 2 != 0).count() as f64;
+        eprintln!(
+            "probed: depth {} in {} nodes, {} labels, {:.1}% risky, {:.1}% worthy",
+            report.depth,
+            report.nodes,
+            out.len(),
+            100.0 * risky / n,
+            100.0 * worthy / n
+        );
+    }
+    out
+}
+
 fn harvest(probe: &mut Searcher, board: &Board, depth: i32, rng: &mut Rng) -> Vec<[u8; RECORD]> {
     use crate::tt::Bound;
     use std::collections::HashMap;
@@ -585,20 +628,31 @@ fn harvest(probe: &mut Searcher, board: &Board, depth: i32, rng: &mut Rng) -> Ve
     let mut seen = std::collections::HashSet::new();
     let mut per_depth = [0usize; 64];
     let mut out = Vec::new();
+    // Why samples are left out (STARDUST_HARVEST_STATS=1 prints it): capped or
+    // repeated, decided, normal unknown, reduced unknown, deeper unknown, kept.
+    let mut why = [0usize; 6];
     for s in &samples {
         // Shallow nodes far outnumber deep ones: at most this many of each depth.
         if per_depth[s.depth as usize] >= PER_DEPTH || !seen.insert((s.board.hash, s.depth)) {
+            why[0] += 1;
             continue;
         }
         // Long decided positions teach little.
         if s.margin.abs() > 2000 && rng.below(8) != 0 {
+            why[1] += 1;
             continue;
         }
         let v = &by_hash[&s.board.hash];
         let d = s.depth;
-        let Ok(Some(normal)) = at(v, d, s.alpha) else { continue };
+        let Ok(Some(normal)) = at(v, d, s.alpha) else {
+            why[2] += 1;
+            continue;
+        };
         let reduced_depth = d - 1 - (d >= 6) as i32;
-        let Ok(Some(reduced)) = at(v, reduced_depth, s.alpha) else { continue };
+        let Ok(Some(reduced)) = at(v, reduced_depth, s.alpha) else {
+            why[3] += 1;
+            continue;
+        };
         // The deepest depth at least 3 beyond that settles it.
         let mut deeper = None;
         for e in (d + 3..=crate::search::RESULT_MAX_DEPTH).rev() {
@@ -611,7 +665,11 @@ fn harvest(probe: &mut Searcher, board: &Board, depth: i32, rng: &mut Rng) -> Ve
                 Err(()) => break,
             }
         }
-        let Some(deeper) = deeper else { continue };
+        let Some(deeper) = deeper else {
+            why[4] += 1;
+            continue;
+        };
+        why[5] += 1;
         let safe = reduced == deeper;
         let worthy = deeper && !normal;
         let Some(mut rec) = record(&s.board, 0, 0.5) else { continue };
@@ -622,6 +680,19 @@ fn harvest(probe: &mut Searcher, board: &Board, depth: i32, rng: &mut Rng) -> Ve
         rec[31] = 0xC0 | d as u8;
         per_depth[d as usize] += 1;
         out.push(rec);
+    }
+    if std::env::var_os("STARDUST_HARVEST_STATS").is_some() {
+        eprintln!(
+            "harvest: {} asked; capped or repeated {}, decided {}, unknown at depth {}, \
+             unknown shallower {}, unknown deeper {}, kept {}",
+            samples.len(),
+            why[0],
+            why[1],
+            why[2],
+            why[3],
+            why[4],
+            why[5]
+        );
     }
     out
 }

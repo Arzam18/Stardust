@@ -82,8 +82,17 @@ python3 kaggle/launch.py worth-round 2
 smaller on this machine only: its own input layer has 32 neurons per side
 instead of 512, followed by the same two hidden layers (32, 32) and two outputs
 (about 225,000 weights against 3.6 million, a 409 KB file against 6.5 MB).
-Labels come from `gen-worth --decide 2 --threads 1` (about 1.5 million an hour on
-one core), and both labelling and training use a single core. It answers
+Labels come from `gen-worth --decide 3 --threads 1` (about 1.4 million an hour on
+one core), and both labelling and training use a single core.
+
+**Why `--decide 3`.** Harvested labels (`--decide 2`) keep only the nodes the
+search happened to revisit at a shallower and a deeper depth: about 5% of the
+nodes it asks about, the stable ones (97% safe to cut). The volatile nodes,
+where cutting matters, are mostly dropped, and a model trained on them did worse
+than simply searching one ply less (`depth-check` now prints that reference).
+`--decide 3` probes about one node in 64 inside the search itself: the node is
+searched there shallower, at its depth and 3 deeper, with the same window and
+table, so every label is about a node the model will really be asked about. It answers
 quickly whether a label or threshold change helps at all, and how much the
 larger model's extra width is worth, before a Kaggle round spends six hours on it.
 

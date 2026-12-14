@@ -29,7 +29,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
                       search --extra plies deeper, on --count self-play positions (--seed --net)
   compare-nets        how two networks differ on --count self-play positions: static scores and
                       the move each picks at --depth (--a --b --seed --csv)
-  gen-worth           search-worthiness labels: --out --count --depth --shallow --seed --threads --tree --decide (2: harvest trees) --net
+  gen-worth           search-worthiness labels: --out --count --depth --shallow --seed --threads --tree --decide (2: harvest trees, 3: probe nodes in the search) --net
   train-nnue          --data --out --hidden --epochs --threads --kings flat|buckets
   nnue-loss           loss of --net on the first --count positions of --data (.bin)
   learn-pruning       as gen-positions, plus --rate; --games counts pairs
@@ -400,6 +400,7 @@ fn depth_check(o: &Options) -> Result<(), String> {
     let depth = o.get("depth", 14i32)?;
     let extra = o.get("extra", 3i32)?;
     let count = o.get("count", 40usize)?;
+    let mode = o.get("mode", 0u8)?;
     let mut rng = stardust::types::Rng(o.get("seed", 1u64)?.wrapping_mul(0x9E37_79B9) | 1);
     let evaluator = match o.0.get("net") {
         Some(path) => Evaluator::Nnue(std::sync::Arc::new(Network::load(path)?)),
@@ -410,6 +411,7 @@ fn depth_check(o: &Options) -> Result<(), String> {
         let mut s = Searcher::new(64, evaluator.clone());
         if model {
             s.worth = Some(worth.clone());
+            s.worth_mode = mode;
         }
         let start = Instant::now();
         let r = s.search(board, &[], Limits { depth: Some(d), ..Default::default() }, |_| {});
@@ -417,6 +419,8 @@ fn depth_check(o: &Options) -> Result<(), String> {
     };
     let (mut n0, mut n1, mut t0, mut t1, mut agree0, mut agree1, mut done) =
         (0, 0, 0.0, 0.0, 0, 0, 0);
+    // One ply less without the model: the cheap way to save nodes, to compare with.
+    let (mut n_less, mut t_less, mut agree_less) = (0, 0.0, 0);
     while done < count {
         let mut board = selfplay::random_opening(&mut rng, &mut player, 300);
         let plies = 4 + rng.below(50);
@@ -433,7 +437,11 @@ fn depth_check(o: &Options) -> Result<(), String> {
         }
         let (a, ta, ma) = search(&board, depth, false);
         let (b, tb, mb) = search(&board, depth, true);
+        let (c, tc, mc) = search(&board, depth - 1, false);
         let (_, _, reference) = search(&board, depth + extra, false);
+        n_less += c;
+        t_less += tc;
+        agree_less += (mc == reference) as usize;
         n0 += a;
         n1 += b;
         t0 += ta;
@@ -448,6 +456,11 @@ fn depth_check(o: &Options) -> Result<(), String> {
         n1 as f64 / n0 as f64,
         t1 / t0,
         depth + extra
+    );
+    println!(
+        "  one ply less without the model: nodes {:.3}x, time {:.3}x; same move {agree_less}",
+        n_less as f64 / n0 as f64,
+        t_less / t0
     );
     Ok(())
 }
