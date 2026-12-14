@@ -398,7 +398,18 @@ pub fn generate(
                         {
                             break;
                         }
-                        if ply % 8 == 0 && !board.in_check() && decide >= 2 {
+                        if ply % 4 == 0 && !board.in_check() && decide == 4 {
+                            let recs = move_labels(&mut probe, &board, depth);
+                            let mut f = file.lock().unwrap();
+                            for rec in &recs {
+                                f.write_all(rec).ok();
+                            }
+                            f.flush().ok();
+                            drop(f);
+                            let n = done.fetch_add(recs.len(), Relaxed) + recs.len();
+                            eprintln!("{n} positions");
+                        } else if decide == 4 {
+                        } else if ply % 8 == 0 && !board.in_check() && decide >= 2 {
                             let recs = if decide >= 3 {
                                 probed(&mut probe, &board, depth)
                             } else {
@@ -542,6 +553,45 @@ fn decision_label(probe: &mut Searcher, board: &Board, rng: &mut Rng) -> Option<
 /// Labels kept per remaining depth from one search.
 const PER_DEPTH: usize = 150;
 
+/// How far below the best move a move may score and still be worth exploring.
+pub const MOVE_MARGIN: i32 = 50;
+
+/// Move labels (`--decide 4`), one per legal move of `board`: the position after
+/// the move, *worth exploring* when a deep search (the root to `depth`, at least
+/// 16; each move to one less) scores the move within MOVE_MARGIN of the best,
+/// so it could be the move played, and *prune* otherwise. Byte 28: bit 1 worth,
+/// bit 2 a capture, bit 4 gives check; bytes 26-27 the deep score of `board`.
+fn move_labels(probe: &mut Searcher, board: &Board, depth: i32) -> Vec<[u8; RECORD]> {
+    let depth = depth.max(16);
+    probe.clear();
+    let limits = Limits { depth: Some(depth), nodes: Some(40_000_000), ..Default::default() };
+    let report = probe.search(board, &[], limits, |_| {});
+    // Decided positions teach little about which moves deserve a look.
+    if report.depth < depth || report.score.abs() > 1500 {
+        return Vec::new();
+    }
+    let bar = report.score - MOVE_MARGIN;
+    let mut out = Vec::new();
+    for &m in board.legal_moves().iter() {
+        let mut next = *board;
+        next.make_move(m);
+        let worth = if next.legal_moves().is_empty() {
+            next.in_check() || 0 >= bar
+        } else {
+            // The move scores at least `bar` when the reply side stays at or below -bar.
+            probe.window(&next, &[board.hash], -bar, depth - 1) <= -bar
+        };
+        let Some(mut rec) = record(&next, 0, 0.5) else { continue };
+        rec[26..28].copy_from_slice(&(report.score.clamp(-3000, 3000) as i16).to_le_bytes());
+        rec[28] = worth as u8 | (m.is_capture() as u8) << 1 | (next.in_check() as u8) << 2;
+        rec[29] = 0;
+        rec[30] = 0;
+        rec[31] = 0xE0 | (depth - 1).clamp(0, 31) as u8;
+        out.push(rec);
+    }
+    out
+}
+
 /// Labels from nodes probed inside one search (`--decide 3`): each was met by
 /// the search and searched there shallower, at its depth and 3 deeper, with the
 /// same window and table, so the labels describe the nodes the model will see.
@@ -563,6 +613,9 @@ fn probed(probe: &mut Searcher, board: &Board, depth: i32) -> Vec<[u8; RECORD]> 
         rec[28] = safe as u8 | (worthy as u8) << 1 | (p.deeper as u8) << 2;
         rec[29..31].copy_from_slice(&(s.uncertainty.clamp(0, 3000) as i16).to_le_bytes());
         rec[31] = 0xC0 | s.depth as u8;
+        if std::env::var_os("STARDUST_PROBE_FENS").is_some() {
+            println!("{}\t{}\t{}\t{}", s.board.fen(), s.depth, s.margin, s.uncertainty);
+        }
         out.push(rec);
     }
     if std::env::var_os("STARDUST_HARVEST_STATS").is_some() {

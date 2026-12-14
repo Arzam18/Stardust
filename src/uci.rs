@@ -78,7 +78,7 @@ pub fn run() {
                 say("option name UCI_Chess960 type check default false");
                 say("option name EvalFile type string default <empty>");
                 say("option name WorthFile type string default <empty>");
-                say("option name WorthMode type spin default 0 min 0 max 2");
+                say("option name WorthMode type spin default 0 min 0 max 6");
                 say("option name PruningFile type string default <empty>");
                 say("option name SyzygyPath type string default <empty>");
                 say("option name Clear Hash type button");
@@ -170,9 +170,9 @@ impl Uci {
             "worthmode" => value
                 .parse::<u8>()
                 .ok()
-                .filter(|&m| m <= 2)
+                .filter(|&m| m <= 6)
                 .map(|m| s.worth_mode = m)
-                .ok_or_else(|| format!("WorthMode takes 0, 1 or 2, not {value}")),
+                .ok_or_else(|| format!("WorthMode takes 0 to 6, not {value}")),
             "worthfile" => crate::worth::Worth::load(value).map(|w| s.worth = Some(Arc::new(w))),
             "syzygypath" => crate::syzygy::init(if unset { "" } else { value }).map(|n| {
                 if n > 0 {

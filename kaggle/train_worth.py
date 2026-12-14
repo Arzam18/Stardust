@@ -72,7 +72,7 @@ def main():
     maps = [np.memmap(p, dtype=np.uint8, mode="r") for p in args.data.split(",")]
     maps = [m[: len(m) - len(m) % RECORD].reshape(-1, RECORD) for m in maps if len(m) >= RECORD]
     tags = [np.asarray(m[:, 31]) for m in maps]
-    floor = 0xC0 if any((t >= 0xC0).any() for t in tags) else 0x80 if any((t >= 0x80).any() for t in tags) else 0
+    floor = next((f for f in (0xE0, 0xC0, 0x80) if any((t >= f).any() for t in tags)), 0)
     rows = [np.flatnonzero(t >= floor) for t in tags]
     total = sum(len(r) for r in rows)
     share = min(1.0, args.max_labels / total) if args.max_labels and total else 1.0
@@ -81,13 +81,26 @@ def main():
     rec = torch.from_numpy(np.concatenate([np.asarray(m[r]) for m, r in zip(maps, rows)]))
     del maps, tags
     decisions = rec[:, 31] >= 0x80
+    # 0xE0 | depth: move labels (gen-worth --decide 4), the position after each
+    # legal move, worth exploring when a deep search keeps the move within 50 cp
+    # of the best. One output; pruning must keep nearly all worth-exploring moves.
+    moves = rec[:, 31] >= 0xE0
     # 0xC0 | depth: decision labels harvested from whole search trees (gen-worth
     # --decide 2), measured in the search as it runs; never mixed with the rest.
     harvested = rec[:, 31] >= 0xC0
-    if harvested.any():
-        print(f"{int((~harvested).sum()):,} other labels left out: harvested ones are used", flush=True)
-        decisions = harvested
-    if decisions.any():
+    if moves.any():
+        print(f"{int((~moves).sum()):,} other labels left out: move labels are used", flush=True)
+        rec = rec[moves]
+        bits = rec[:, 28].int()
+        worth = (bits & 1 > 0).float()
+        labels = worth.unsqueeze(1)
+        risky = worth == 1  # pruning one of these loses a move that could be best
+        ctx = torch.zeros(len(rec), 0)
+        print(f"{len(rec):,} move labels, {worth.mean() * 100:.1f}% worth exploring", flush=True)
+    elif decisions.any():
+        if harvested.any():
+            print(f"{int((~harvested).sum()):,} other labels left out: harvested ones are used", flush=True)
+            decisions = harvested
         print(f"{int((~decisions).sum()):,} score labels left out: decision labels are used", flush=True)
         rec = rec[decisions]
         bits = rec[:, 28].int()
@@ -103,6 +116,7 @@ def main():
               f"{safe.mean() * 100:.1f}% safe to search shallower", flush=True)
     else:
         short = rec[:, 31] > 0
+        # Older score labels only.
         print(f"{int((~short).sum()):,} older static-score labels left out", flush=True)
         rec = rec[short]
         deep, stat = i16(rec, 26), i16(rec, 29)
