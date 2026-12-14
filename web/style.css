@@ -337,6 +337,23 @@ aside, dialog { background-image: linear-gradient(180deg, color-mix(in srgb, var
   .nav { padding: 4px 12px 12px; } .nav button { height: 44px; }
   .tools { position: fixed; z-index: 20; inset: auto 0 0 0; height: calc(var(--tools) + env(safe-area-inset-bottom)); padding: 2px 4px env(safe-area-inset-bottom); }
   .tools button { height: 58px; font-size: 9px; letter-spacing: .08em; }
+  /* Reviewing a game on a phone: one screen, top to bottom — board, the coach's
+     word on the move, a strip of moves you can swipe, the graph, then the controls. */
+  :root:has(#reviewPane:not([hidden])) { --strip: 44px; --coach: 0px; --size: min(100vw, max(calc(100vw - 48px), calc(100dvh - var(--header) - 8px - 2 * var(--strip) - var(--tools) - var(--below) - env(safe-area-inset-bottom)))); --below: 250px; }
+  /* Short phones: the graph gives way so the board keeps its size. */
+  @media (max-height: 740px) { :root:has(#reviewPane:not([hidden])) { --below: 206px; } #play:has(#reviewPane:not([hidden])) #graph { display: none; } }
+  #play:has(#reviewPane:not([hidden])) {
+    .clock { display: none; } .pfp { width: 30px; height: 30px; }
+    .coach { order: -3; height: 56px; padding: 4px 16px; gap: 12px; } .float { width: 44px; } #speech { font-size: 13px; line-height: 1.4; }
+    .moves:not([hidden]) { display: flex !important; order: -2; flex: none; height: 44px; min-height: 0; align-items: center; gap: 2px; padding: 0 12px; overflow: auto hidden; scrollbar-width: none; background: var(--deep); border-block: 2px solid var(--line); }
+    .moves li, .moves li:nth-child(even):not(.line) { display: flex; flex: none; align-items: center; gap: 2px; padding: 0; background: none; }
+    .moves li i { margin: 0 2px 0 8px; font-size: 12px; } .moves li:first-child i { margin-left: 0; }
+    .moves button { height: 32px; padding: 0 8px; margin: 0; } .moves .grade { width: 16px; height: 16px; }
+    .moves li.line { margin: 0 4px; padding: 0 6px; height: 36px; flex-wrap: nowrap; }
+    #explore { order: -2; }
+    #reviewPane { padding-top: 8px; } #graph { width: calc(100% - 32px); margin: 0 16px; height: 36px; clip-path: var(--notch); } .tabs { margin-top: 8px; } .tabs button { height: 36px; }
+    .nav { padding: 6px 16px 8px; gap: 8px; } .nav button { height: 44px; } .nav [data-go=prev], .nav [data-go=next] { flex: 2; }
+  }
   #arena { padding-bottom: 12px; } #arena aside { background: var(--panel); } #arenaSetup { overflow: visible; } #arenaMatch .moves { max-height: 180px; }
 }
 /* Phones on their side: the board beside the controls. */

@@ -324,7 +324,7 @@ function drawMoves() {
   // A line after the last move of a full row starts a row of its own.
   if (sans.length && sans.length % 2 === 0) sideLines(sans.length >> 1);
   const now = list.querySelector('.now');
-  if (now) list.scrollTop = now.offsetTop - list.clientHeight / 2;
+  if (now) { list.scrollTop = now.offsetTop - list.clientHeight / 2; list.scrollLeft = now.offsetLeft - list.clientWidth / 2; }
   $('opening').textContent = openingName(h.sans.slice(0, h.at)) || (game && !h.at ? 'Starting position' : '');
 }
 // White's point of view, as +1.3 or -0.4; M3 or -M3 for forced mates.
