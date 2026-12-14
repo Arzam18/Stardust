@@ -3,15 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-  <title>Stardust: Play Chess Against a Neural Network Engine</title>
-  <meta name="description" content="Play chess free in your browser against Stardust, a neural network chess engine written from scratch in Rust. Get instant game review with accuracy and move grades. No sign-up.">
+  <title>Stardust Chess: Play Free Chess Online Against an AI Engine</title>
+  <meta name="description" content="Play free chess online against Stardust, a 3300-rated neural network chess AI built in Rust. Instant game review, accuracy, move grades and hints. No sign-up.">
+  <meta name="robots" content="index, follow, max-image-preview:large">
   <link rel="canonical" href="https://www.stardustchess.online/">
   <meta name="theme-color" content="#050505">
   <meta name="color-scheme" content="dark">
   <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Stardust">
-  <meta property="og:title" content="Stardust: Play Chess Against a Neural Network Engine">
-  <meta property="og:description" content="Play chess free in your browser against Stardust, a neural network chess engine written from scratch in Rust. Get instant game review with accuracy and move grades. No sign-up.">
+  <meta property="og:site_name" content="Stardust Chess">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="Stardust Chess: Play Free Chess Online Against an AI Engine">
+  <meta property="og:description" content="Play free chess online against Stardust, a 3300-rated neural network chess AI built in Rust. Instant game review, accuracy, move grades and hints. No sign-up.">
   <meta property="og:url" content="https://www.stardustchess.online/">
   <meta property="og:image" content="https://www.stardustchess.online/og.jpg">
   <meta property="og:image:type" content="image/jpeg">
@@ -19,18 +21,19 @@
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="A spiral galaxy pulls in a monster, a fish and a knot, with the words Trying To Eat Stockfish For Lunch">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Stardust: Play Chess Against a Neural Network Engine">
+  <meta name="twitter:title" content="Stardust Chess: Play Free Chess Online Against an AI Engine">
+  <meta name="twitter:description" content="Play free chess online against Stardust, a 3300-rated neural network chess AI built in Rust. Instant game review, accuracy, move grades and hints. No sign-up.">
   <meta name="twitter:image" content="https://www.stardustchess.online/og.jpg">
   <link rel="manifest" href="/site.webmanifest">
   <link rel="apple-touch-icon" href="/avatar.png">
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"Stardust","url":"https://www.stardustchess.online/","description":"Play chess free in your browser against Stardust, a neural network chess engine written from scratch in Rust. Get instant game review with accuracy and move grades. No sign-up.","applicationCategory":"GameApplication","operatingSystem":"Any","browserRequirements":"Requires JavaScript and WebAssembly","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"image":"https://www.stardustchess.online/og.jpg","sameAs":"https://github.com/farilyaz/Stardust"}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://www.stardustchess.online/#site","name":"Stardust Chess","alternateName":["Stardust","Stardust chess engine"],"url":"https://www.stardustchess.online/"},{"@type":"WebApplication","name":"Stardust Chess","url":"https://www.stardustchess.online/","description":"Play free chess online against Stardust, a 3300-rated neural network chess AI built in Rust. Instant game review, accuracy, move grades and hints. No sign-up.","applicationCategory":"GameApplication","genre":"Chess","operatingSystem":"Any","browserRequirements":"Requires JavaScript and WebAssembly","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"image":"https://www.stardustchess.online/og.jpg","sameAs":["https://github.com/farilyaz/Stardust"],"isPartOf":{"@id":"https://www.stardustchess.online/#site"}},{"@type":"SoftwareSourceCode","name":"Stardust","description":"A neural network chess engine written from scratch in Rust.","codeRepository":"https://github.com/farilyaz/Stardust","programmingLanguage":"Rust","license":"https://opensource.org/licenses/MIT"}]}</script>
   <link rel="icon" type="image/png" href="/favicon.png">
   <link rel="stylesheet" href="/style.css">
   <!-- Visitor counts: GoatCounter, no cookies. -->
   <script data-goatcounter="https://farilyaz.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </head>
 <body>
-  <h1 class="unseen">Stardust: play chess against a neural network engine</h1>
+  <h1 class="unseen">Stardust Chess: play free chess online against a neural network AI engine</h1>
   <!-- Opened from X (its in-app browser, or a t.co link): on a phone the app's own bars leave little room, so the page shows only the board. -->
   <script>try { if (/Twitter/i.test(navigator.userAgent) || (document.referrer && new URL(document.referrer).hostname === 't.co')) document.documentElement.classList.add('from-x'); } catch {}</script>
   <noscript>Stardust needs JavaScript to play chess in your browser.</noscript>
@@ -145,6 +148,7 @@
     <h2>About Stardust</h2>
     <p>I made Stardust to be better than Stockfish, Reckless, Leela and all the others. That's the goal, and it isn't there yet.</p>
     <p>It's written from scratch in Rust, with no libraries. Instead of copying how the top engines search, I'm teaching it to decide for itself which moves deserve a deeper look.</p>
+    <a class="button" href="/about">How it works</a>
     <a class="button" href="https://github.com/farilyaz/Stardust" target="_blank" rel="noopener">Read the code</a>
   </dialog>
   <dialog id="result" aria-labelledby="resultTitle" tabindex="-1" autofocus>

@@ -1,7 +1,7 @@
 {
-  "name": "Stardust chess",
+  "name": "Stardust Chess",
   "short_name": "Stardust",
-  "description": "Play chess against a neural network engine.",
+  "description": "Play free chess online against a neural network chess engine.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#171716",
