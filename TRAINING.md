@@ -64,7 +64,9 @@ The model improves in **rounds** of about six hours, each judged against the las
 2. **Run a round** ([round notebook](kaggle/worth-round.ipynb),
    `launch.py worth-round N`). It harvests for another hour itself, trains on
    its own labels and every finished `stardust-harvest-*` and earlier round (at
-   most 30 million, 40 minutes), screens three threshold versions against no
+   most 30 million, 40 minutes), measures how many nodes and how much time
+   each version needs to reach depth 13 on 40 positions (`stardust depth-check`,
+   minutes and low noise), screens three threshold versions against no
    model at 10+0.1, then plays the best at 60+0.6 against round N-1's champion
    and against no model. `results.txt` has the results; `best.worth` is the
    champion after the round.
