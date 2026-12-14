@@ -329,8 +329,9 @@ aside, dialog { background-image: linear-gradient(180deg, color-mix(in srgb, var
   .pfp { width: 36px; height: 36px; } .clock { min-width: 92px; height: 36px; font-size: 20px; } .who { white-space: nowrap; }
   aside { width: 100%; height: auto; margin-top: 0; background: none; border: 0; box-shadow: none; clip-path: none; overflow: visible; flex: none; }
   #play .moves, #opening { display: none !important; }
-  /* A slim mascot bar keeps the commentary on small screens. */
+  /* A slim mascot bar keeps the commentary on small screens, but only while a game is being reviewed. */
   #play .coach { height: var(--coach); padding: 4px 12px; gap: 10px; border-bottom: 0; } #play .float { width: 48px; } #speech { font-size: 13px; line-height: 1.35; }
+  :root:not(:has(#reviewPane:not([hidden]))) { --coach: 0px; } #play:not(:has(#reviewPane:not([hidden]))) .coach { display: none; }
   #reviewPane { background: var(--panel); } #graph { width: 100%; margin: 0; height: 44px; clip-path: none; } .tabs { margin: 0; } #report { overflow: visible; padding: 12px 20px; }
   #statusText { padding: 0 16px 4px; } #reviewBtn, #startReview { margin: 4px 12px; height: 48px; }
   .nav { padding: 4px 12px 12px; } .nav button { height: 44px; }
