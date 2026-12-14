@@ -19,28 +19,26 @@ The goal is to stand level with Stockfish at full strength. That is roughly a 40
 | M4 | 40% or more against full Stockfish | Top-10 level engine |
 | M5 | 50% against full Stockfish | The goal |
 
-## 1. Search-worthiness model (first priority)
+## 1. Search-worthiness model: the move pruner (first priority)
 
-- [x] Labels compare a deep search with a depth-6 search, not the static score
-- [x] All 5 of Kaggle's CPU slots work on it; training runs on CPU (the GPU queue held a 20-second job for 8 hours)
-- [x] First model on the new labels (280k): +29 ± 55 after 24 games at 60+0.6, stopped early
-- [x] Label the positions the search actually asks about, from inside searches (`--tree`), at depth 12 against 6: about 4× the labels per hour of depth 16
-- [ ] Model on 1M+ tree labels; test with the same evaluator on both sides: `BASE=nets/stardust.nnue scripts/quick.sh nets/stardust.nnue new.worth`
-- [x] First GPU model (238k game-position labels): −82 ± 21 in 600 games at 50 ms. It flags 46% of positions worthy (no pruning there) and only 2% dead, so it costs pruning and buys no depth
-- [ ] Tune the worthy and dead thresholds by match, not by recall (#4): every training run now screens six versions, from today's to dead-only
-- [x] Decision labels: nodes from real searches, testing the actual verdicts (is searching less safe? does deeper find more?), about 8× the labels per hour (`gen-worth --decide 1`)
-- [x] Harvested labels: every asked node of a depth-16+ search, judged by the same search's own shallower and 3+ deeper results, about 4M labels an hour per core (`gen-worth --decide 2`)
-- [x] Rounds of about six hours, each model played against the last champion at 60+0.6 (`launch.py worth-round N`)
-- [x] Depth check in every round: nodes and time to a fixed depth with and without the model (`stardust depth-check`). The GPU model above needed 1.31× the nodes, which explains its loss
-- [x] A small local gauge model, about 16× smaller (32 per side → 32 → 32 → 2), trained on one core (`scripts/worth-small.sh`)
-- [ ] Round 1 (15 Dec), then a round every ~6 hours; build in the first champion that beats no model at 60+0.6
-- [x] Search context as inputs: depth left, margin to alpha, evaluator uncertainty (#21); model version 4 has two outputs, worthy and safe
-- [x] Verdict statistics after each search (#26)
-- [x] Cache the model's first layer by position (#11): 2× faster with a model in endgames
-- [ ] Faster inference, so it can be asked at more nodes (#11)
-- [ ] Widen where it acts: deeper nodes (now 2 to 10 plies), and move-level verdicts for late moves
-- [ ] Build the winning model into the binary (like `nets/stardust.nnue`) once it passes at 60+0.6
-- [x] One million labels, then ten million: harvesting makes 10-17 million per Kaggle session-hour
+The model looks at the position after each move and says explore or prune (PAPER.md §3–4).
+
+- [x] Move labels: every legal move of a position judged by a depth-16 search, explore when within 50 cp of the best (`gen-worth --decide 4`, about 1 move in 8)
+- [x] Engine: `WorthMode=5` (alongside the usual pruning) and `WorthMode=6` (instead of it)
+- [x] Trainer: one-output model from move labels, prune threshold set by the share of worth-exploring moves it may lose
+- [x] First gauge pruner (32 per side, 106k labels from one core): prunes 34% of moves while losing 10% of worth-exploring ones, 3.4× better than chance
+- [ ] Depth checks of the gauge pruner in modes 5 and 6 (running)
+- [ ] Games: gauge pruner vs no model, 10+0.1 screen, then 60+0.6
+- [ ] Kaggle rounds on move labels (notebooks switched; next round picks it up)
+- [ ] Labels from positions inside the depth-16 search, not only game positions
+- [ ] Order moves by P(explore)
+- [ ] Build the winning model into the binary once it passes at 60+0.6
+
+### Earlier: node-level verdicts (retired)
+
+- [x] Score labels, decision labels (`--decide 1`), harvested labels (`--decide 2`, biased: only ~5% of nodes revisited), probed labels (`--decide 3`)
+- [x] Diagnosis: no better than random cuts and worse than one ply less, with any labels, one cut per path, late moves only or verified cuts (PAPER.md §6.3). Gauge model −45 ± 23 at 10+0.1; first GPU model −82 ± 21
+- [x] Tools kept: `depth-check` with the one-ply-less reference and the random control (`--mode 3`), `scripts/worth-small.sh`
 
 ## 2. Evaluator (NNUE)
 
@@ -70,5 +68,5 @@ The goal is to stand level with Stockfish at full strength. That is roughly a 40
 
 ## Compute plan
 
-- Kaggle (5 CPU sessions at a time): one runs search-worthiness rounds, one after another; the other four harvest labels for the next round (2 hours each). The keeper script on the author's machine starts them as slots free up. NNUE data is paused; `DATA=1` gives it a slot back.
+- Kaggle (5 CPU sessions at a time): one runs move-pruner rounds, one after another; the other four label moves for the next round (2 hours each). The keeper script on the author's machine starts them as slots free up. NNUE data is paused; `DATA=1` gives it a slot back.
 - The author's machine runs no training. Local work stays under 20% of the CPU: tests, short checks and the paper's measurements.

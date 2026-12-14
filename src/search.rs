@@ -456,11 +456,21 @@ impl Searcher {
     }
 
     /// The score of a null-window search of `board` around `alpha` to `depth`
-    /// (above `alpha` or not), for labelling moves (`gen-worth --decide 4`).
-    pub fn window(&mut self, board: &Board, history: &[u64], alpha: i32, depth: i32) -> i32 {
-        self.prepare(board, history, Limits { depth: Some(depth), ..Default::default() });
+    /// (above `alpha` or not), for labelling moves (`gen-worth --decide 4`);
+    /// None when it needs more than `nodes`.
+    pub fn window(
+        &mut self,
+        board: &Board,
+        history: &[u64],
+        alpha: i32,
+        depth: i32,
+        nodes: u64,
+    ) -> Option<i32> {
+        let limits = Limits { depth: Some(depth), nodes: Some(nodes), ..Default::default() };
+        self.prepare(board, history, limits);
         self.root_depth = depth;
-        self.negamax(board, alpha, alpha + 1, depth, 0, false)
+        let s = self.negamax(board, alpha, alpha + 1, depth, 0, false);
+        (!self.aborted).then_some(s)
     }
 
     /// Sets up a search from `board`: limits, counters, repetition keys, accumulators.

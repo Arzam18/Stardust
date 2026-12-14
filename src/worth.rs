@@ -555,6 +555,8 @@ const PER_DEPTH: usize = 150;
 
 /// How far below the best move a move may score and still be worth exploring.
 pub const MOVE_MARGIN: i32 = 50;
+/// The most nodes one move's search may use when labelling moves.
+const MOVE_NODES: u64 = 4_000_000;
 
 /// Move labels (`--decide 4`), one per legal move of `board`: the position after
 /// the move, *worth exploring* when a deep search (the root to `depth`, at least
@@ -564,7 +566,7 @@ pub const MOVE_MARGIN: i32 = 50;
 fn move_labels(probe: &mut Searcher, board: &Board, depth: i32) -> Vec<[u8; RECORD]> {
     let depth = depth.max(16);
     probe.clear();
-    let limits = Limits { depth: Some(depth), nodes: Some(40_000_000), ..Default::default() };
+    let limits = Limits { depth: Some(depth), nodes: Some(20_000_000), ..Default::default() };
     let report = probe.search(board, &[], limits, |_| {});
     // Decided positions teach little about which moves deserve a look.
     if report.depth < depth || report.score.abs() > 1500 {
@@ -578,8 +580,12 @@ fn move_labels(probe: &mut Searcher, board: &Board, depth: i32) -> Vec<[u8; RECO
         let worth = if next.legal_moves().is_empty() {
             next.in_check() || 0 >= bar
         } else {
-            // The move scores at least `bar` when the reply side stays at or below -bar.
-            probe.window(&next, &[board.hash], -bar, depth - 1) <= -bar
+            // The move scores at least `bar` when the reply side stays at or below
+            // -bar. A move whose search needs too long is left unlabelled.
+            match probe.window(&next, &[board.hash], -bar, depth - 1, MOVE_NODES) {
+                Some(s) => s <= -bar,
+                None => continue,
+            }
         };
         let Some(mut rec) = record(&next, 0, 0.5) else { continue };
         rec[26..28].copy_from_slice(&(report.score.clamp(-3000, 3000) as i16).to_le_bytes());

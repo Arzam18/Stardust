@@ -4,7 +4,7 @@
     python3 kaggle/launch.py gen    SEED...      # start one self-play notebook per seed (CPU)
     python3 kaggle/launch.py games  SEED...      # score a month of Lichess games with Stardust (CPU)
     python3 kaggle/launch.py tune                # retune the 41 search settings (CPU)
-    python3 kaggle/launch.py worth  [SEED...]    # search-worthiness labels, harvested from depth-16+ searches (CPU)
+    python3 kaggle/launch.py worth  [SEED...]    # move-pruner labels: every legal move judged by a depth-16 search (CPU)
     python3 kaggle/launch.py harvest [SEED...]   # the same, named stardust-harvest-SEED: only these feed rounds
     python3 kaggle/launch.py worth-round N       # label, train, screen and play round N against round N-1 (CPU)
     python3 kaggle/launch.py worth-data FILE...  # upload search-worthiness labels made elsewhere
@@ -121,7 +121,7 @@ elif what == "worth":
 elif what == "harvest":
     for seed in sys.argv[2:] or ["1"]:
         push(f"stardust-harvest-{seed}", f"stardust-harvest-{seed}",
-             notebook("worth.ipynb", {"SEED": int(seed), "DECIDE": 2}), gpu=False)
+             notebook("worth.ipynb", {"SEED": int(seed), "DECIDE": 4}), gpu=False)
 elif what == "worth-round":
     # Round N: the last round (its champion and labels) and every finished harvest.
     n = int(sys.argv[2])

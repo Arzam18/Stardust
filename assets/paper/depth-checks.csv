@@ -1,0 +1,11 @@
+key,group,what,nodes,agree
+A,baseline,No model (depth 13),1.000,85
+B,baseline,No model one ply less (depth 12),0.634,81
+C,control,1% of nodes cut at random,0.995,80
+D,control,40% of nodes cut at random,0.628,73
+1,node,Node verdicts (harvested labels),0.841,72
+2,node,Same; cut at most once per path,0.876,73
+3,node,Same; only late moves reduced,0.966,81
+4,node,Node verdicts (in-search labels),0.839,71
+5,node,Same; cut verified at full depth,0.875,73
+6,node,Cautious version; verified,0.950,75

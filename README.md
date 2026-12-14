@@ -17,7 +17,7 @@
 Stardust is two neural networks working together:
 
 - **The evaluator** (NNUE, 1024 neurons per side) scores each position and estimates its own error.
-- **The search-worthiness network** looks at a position and decides whether more search could still find something the score misses, such as a hidden sacrifice, so the search does not prune it away.
+- **The search-worthiness network** (the move pruner) looks at the position after each candidate move and answers yes or no: is this move worth exploring? Moves it rejects are not searched at all; moves it keeps, including sacrifices the evaluator scores badly, get the full search. It learns from what a depth-16 search says about every legal move.
 
 Every training position is scored by Stardust itself, from its own games and from human games on Lichess. No other engine's evaluations are used.
 
@@ -29,7 +29,7 @@ Every training position is scored by Stardust itself, from its own games and fro
 
 One thread each, December 2026. Stockfish's `UCI_Elo` setting is a rough yardstick, not a rating list, so this puts Stardust somewhere above 3190 on that scale. Version 1.0.0 has been submitted to CCRL for an official rating.
 
-The search-worthiness network is still being trained: it is not built into the release yet, and loads with the UCI option `WorthFile`. New versions are trained and tested against each other every few hours ([TRAINING.md](TRAINING.md)).
+The search-worthiness network is still being trained: it is not built into the release yet, and loads with the UCI options `WorthFile` and `WorthMode=5`. New versions are trained and tested against each other every few hours ([TRAINING.md](TRAINING.md)).
 
 ## Run it
 

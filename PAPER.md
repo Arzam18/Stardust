@@ -1,35 +1,35 @@
 # Learned Adaptive Search Pruning with Compact Neural Evaluation in Computer Chess
 
-*Working title. Research draft, started 9 December 2026, last updated 14 December 2026. Stardust, an open-source chess engine: [github.com/farilyaz/Stardust](https://github.com/farilyaz/Stardust).*
+*Working title. Research draft, started 9 December 2026, last updated 15 December 2026. Stardust, an open-source chess engine: [github.com/farilyaz/Stardust](https://github.com/farilyaz/Stardust).*
 
-> **Status of this draft.** Sections 1 to 5 describe the system as it stands in the repository today. Section 6 reports every result measured so far, including the negative ones. The rows marked *pending* are experiments that are running now; they fill in as rounds finish (Section 6.6). Notes for the author are in [Appendix C](#appendix-c-notes-for-the-author).
+> **Status of this draft.** Sections 1 to 5 describe the system as it stands in the repository today. Section 6 reports every result measured so far, including the negative ones. Rows marked *pending* are experiments running now. Notes for the author are in [Appendix C](#appendix-c-notes-for-the-author).
 
 ## Abstract
 
-A chess engine spends most of its time deciding which lines not to look at. Modern engines make that decision with hand-written rules, tuned constants and a neural evaluator that scores positions. Stardust gives part of the decision to a second, small neural network inside alpha–beta search. A compact NNUE evaluator (1,024 neurons per side, 12.6 MB) scores positions and estimates its own error. A separate *search-worthiness* network reads its own copy of the board plus the search context and decides, at each eligible node, whether to protect it from pruning, search it shallower, or leave it to the usual rules.
+A chess engine spends most of its time deciding which moves not to look at. Modern engines make that decision with hand-written rules and tuned constants, and use a neural network (NNUE) only to score positions. We propose a second, small network with a different job. The evaluator says how good a position is. The *search-worthiness network*, or *move pruner*, looks at the position after a candidate move and says whether a deeper look could make that move the one to play: **explore** or **prune**. It is trained on one question per move, answered by a depth-16 search: does the move score within 50 centipawns of the best move? About one move in eight does. The pruner starts from the evaluator's own most important neurons, updates incrementally like the evaluator, and costs about 3,000 multiply–adds per move in its smallest form.
 
-We report four things. First, doubling the evaluator barely changes what it says but does change what the engine plays: the 512- and 1,024-neuron evaluators score 10,000 self-play positions with a correlation of 0.989, and agree equally well with Stockfish's network, which is 8.6 times larger (rank correlation 0.926 each). Yet at depth 10 they pick different moves in 35% of positions, more often than one extra ply changes the move (14%). Whether those different moves are better is a question only games can answer. Second, learning the search's 41 pruning constants from game results gave the largest single gain (+43, +91 and +26 Elo in three successive rounds at 50 ms per move). Models that learned individual pruning decisions predicted better than the rules but never played better (−8 to −149 Elo). Third, Stardust v1.0.0 scored +134 ± 59 Elo against Stockfish limited to `UCI_Elo` 3190 at 60 s + 0.6 s per game. Fourth, a new labelling method harvests training labels from every eligible node of one depth-16+ search, 4.3 million labels per core-hour against 67,000 for searching each node again. The search-worthiness network's effect on playing strength is being measured in six-hour rounds; the first models lost strength by flagging too many positions worthy.
+We report five things. First, the design came out of a negative result: a network that judged whole nodes (search this subtree shallower or not) did no better than cutting the same number of nodes at random, with labels taken from inside the real search and with every cut verified at full depth. Every node-level version reached a depth-16 search's move less often than plain search one ply shallower, while saving fewer nodes. Second, the labels for the move pruner cost little: the parent's depth-16 search fills the hash table, so each move's depth-15 search is cheap, about 240,000 labels per core-hour. Third, doubling the evaluator barely changes what it says (correlation 0.989 between 512 and 1,024 neurons) but does change which move it plays in a third of positions. Fourth, learning the search's 41 pruning constants from game results gave the largest single gain so far (+43, +91 and +26 Elo in three rounds). Fifth, Stardust v1.0.0 scored +134 ± 59 Elo against Stockfish limited to `UCI_Elo` 3190 at 60 s + 0.6 s. The move pruner's effect on playing strength is being measured now.
 
-**Keywords:** computer chess, alpha–beta search, selective search, learned pruning, late-move reductions, NNUE evaluation, self-play
+**Keywords:** computer chess, alpha–beta search, forward pruning, learned move selection, NNUE evaluation, self-play
 
 ## 1. Introduction
 
-In 1997 Deep Blue beat Garry Kasparov in a six-game match [1]. Twenty-three years later, Stockfish 12 put a small neural network inside the alpha–beta search of a program that runs on a phone [2]. The network, an *efficiently updatable neural network* (NNUE), is cheap enough to evaluate at every node because a move changes only a few of its inputs.
+In 1997 Deep Blue beat Garry Kasparov in a six-game match [1]. Twenty-three years later, Stockfish 12 put a small neural network inside the alpha–beta search of a program that runs on a phone [2]. That network, an *efficiently updatable neural network* (NNUE), is cheap enough to evaluate at every node because a move changes only a few of its inputs.
 
-Shannon estimated about 10¹²⁰ possible games of chess [3]. No program searches more than a sliver of that tree. Alpha–beta search skips any line that provably cannot change the result, and modern engines go much further: they *forward-prune* moves that probably cannot matter, and they *reduce* late moves, searching them a few plies shallower than the rest. A ply is one move by one side. These rules are what let an engine reach depth 30 in seconds. They are also where it goes wrong.
+Shannon estimated about 10¹²⁰ possible games of chess [3]. No program searches more than a sliver of that tree. Alpha–beta search skips any line that provably cannot change the result, and modern engines go much further: they *forward-prune* moves that probably cannot matter, and *reduce* late moves, searching them a few plies shallower than the rest. A ply is one move by one side. These rules let an engine reach depth 30 in seconds. They are also where it goes wrong.
 
-Consider an attack that seems to win a rook. The defender can give a check, trade queens, or quietly move a pawn to give the king an escape square. If the pawn move comes late in the engine's move ordering, it gets the shortest search, or none. Yet that move may refute the whole attack, and the refutation may only show five or ten moves deeper. A sacrifice works the other way: it looks losing until the search is deep enough to see the mate. **Which branches deserve the time?**
+Take a quiet middlegame position that the evaluator scores 0.00, a dead draw. The side to move has ten legal moves, and the evaluator scores the position after each. Most are a little worse than 0.00 and stay worse however deeply they are searched. One looks terrible, −3.00, because it gives up a piece, yet ten plies later it wins. A good search would spend nothing on the first kind and everything on the second. The evaluator cannot tell them apart: it scores the position as it stands, and the sacrifice stands badly. Today's pruning rules cannot either: they see a move's place in the ordering, its history and the static score, and all three say "prune the sacrifice".
 
-This paper is built on one hypothesis: *at the strength level of modern engines, extra depth in the right lines is worth more than a bigger evaluator.* A larger network may score a position a little more accurately, but most of that difference disappears once both are inside the same search (Section 2). The search, by contrast, discards information every time it prunes. We therefore spend our training compute on a second network whose only job is to say where the search should look harder and where it can look less.
+**The idea.** We give that decision to a second network that looks at the position after a move the way the evaluator does, but answers a different question: *is this move worth exploring?* It never scores a position. It says **explore**, and the move gets the full search; or **prune**, and the move is not searched at all. The search's first move is always searched, so the pruner can only remove alternatives, never the line the search is following. If the pruner is right, the search reaches greater depth on the lines that matter for the same time.
 
-**Research question.** What is the marginal gain in playing strength from spending additional training compute on branch selection rather than on position evaluation?
+**Research question.** Can a learned, per-move explore-or-prune decision buy more depth in the right lines than hand-written pruning rules, at equal time?
 
 **Contributions.**
 
 1. A measurement of how much two evaluators of different size disagree, statically, inside the search and against a much larger network (Section 2).
-2. A two-network design in which a search-worthiness network, initialised from the evaluator's own neurons, issues one of three verdicts per node (Section 3).
-3. A formulation of pruning as a budgeted decision with labels that test the search's own decisions (Section 4), and a way to harvest those labels from a single deep search at 65 times the previous rate (Section 5).
-4. Match results for every design we tried, including five negative ones (Section 6).
+2. A move pruner: a compact network, initialised from the evaluator's own neurons, that decides per move whether to explore or prune (Section 3), with labels that ask exactly that question of a depth-16 search (Sections 4 and 5).
+3. A diagnosis of why the obvious alternative, a network that judges whole nodes, fails: against random cuts, against plain shallower search, with unbiased labels and with verified cuts (Section 6.3).
+4. Match results for every design tried, including seven negative ones (Section 6).
 
 ## 2. How much does a bigger evaluator know?
 
@@ -62,7 +62,7 @@ Two positions illustrate the range. On the left, a position with the median disa
 
 *Figure 2. Positions from the comparison, drawn with the engine's own piece set. Scores are from the side to move. Right: the 512-neuron network gives Black +569 cp, the 1,024-neuron network +11. Black's queen simply takes the rook on h8, and a depth-16 search scores the position +2,095 cp for Black. One ply of search settles what the two static scores disagree about.*
 
-**Interpretation.** The networks agree on who is better in nearly every position with a clear advantage, and seven in ten scores are within half a pawn. The search, however, amplifies the remaining differences: in many positions two or three moves are nearly equal, and a few centipawns decide among them. The two networks then choose different moves in 35.5% of positions, while one more ply changes the move in only 13.9%. This contradicts the simplest form of our hypothesis. Doubling the evaluator does change the engine's choices more than one extra ply of search does. A different move is not necessarily a better one, though, and most of these are choices between near-equal moves. Width does still help in direct play: the 512-neuron evaluator beat the 256-neuron one by +42 ± 21 and +24 ± 22 (Section 6.3). A direct match between the 512- and 1,024-neuron evaluators at 60 s + 0.6 s has not been played yet; it is the cleanest test of the hypothesis and is listed as pending. Until it is played, the evidence is mixed: the static scores say width buys little information, and the move agreement says it buys a different engine.
+**Interpretation.** The networks agree on who is better in nearly every position with a clear advantage, and seven in ten scores are within half a pawn. The search, however, amplifies the remaining differences: in many positions two or three moves are nearly equal, and a few centipawns decide among them. The two networks then choose different moves in 35.5% of positions, while one more ply changes the move in only 13.9%. This contradicts the simplest form of our hypothesis. Doubling the evaluator does change the engine's choices more than one extra ply of search does. A different move is not necessarily a better one, though, and most of these are choices between near-equal moves. Width does still help in direct play: the 512-neuron evaluator beat the 256-neuron one by +42 ± 21 and +24 ± 22 (Section 6.5). A direct match between the 512- and 1,024-neuron evaluators at 60 s + 0.6 s has not been played yet; it is the cleanest test of the hypothesis and is listed as pending. Until it is played, the evidence is mixed: the static scores say width buys little information, and the move agreement says it buys a different engine.
 
 **A much larger network.** For scale, we also scored 3,000 of the same positions with Stockfish's current network (109 MiB, 86,896 inputs into a 1,024-wide first layer, about 8.6 times Stardust's file size), as an analysis only. Its scores are in Stockfish's internal units, so the rank correlation is the fairest measure.
 
@@ -78,9 +78,9 @@ Two positions illustrate the range. On the left, a position with the median disa
 
 Stardust is a principal variation search (PVS) engine written in Rust. Its search uses a shared transposition table, several threads (Lazy SMP), Syzygy endgame tablebases, four correction-history tables that adjust the static score by pawn structure, each side's other pieces and the last two moves, and *hindsight reductions* that adjust a reduced move's depth once its static score is known. Forty-one constants in its reductions, pruning margins, null-move pruning, ProbCut, singular extensions and quiescence search are learned from game results (Section 6.1). Two networks sit inside this search.
 
-![The evaluator scores positions; the search-worthiness network reads its own copy of the board and the search context and tells the search where to spend depth.](assets/paper/fig-architecture.svg)
+![The evaluator scores positions; the move pruner looks at the position after each move and says whether it is worth exploring.](assets/paper/fig-architecture.svg)
 
-*Figure 3. The two networks. Blue: the evaluator. Orange: the search-worthiness network. Dashed arrows are initialisation (left) and a shared input (right).*
+*Figure 3. The two networks. Blue: the evaluator. Orange: the move pruner. The dashed arrow is initialisation: the pruner's first layer starts as a copy of the evaluator's most important neurons.*
 
 ### 3.1 The evaluator
 
@@ -97,35 +97,42 @@ The evaluator is an NNUE. Its inputs are the 768 piece-square features (6 piece 
 
 *Table 3. The evaluator. Every training score comes from Stardust's own search; no other engine's evaluations are used.*
 
-### 3.2 The search-worthiness network
+### 3.2 The move pruner
 
-The second network answers a narrower question than the evaluator: *at this node, with this much depth left and this far below the bound, is it safe to search less, and would searching more find something?*
+The second network, the *search-worthiness network* (the *move pruner* for short), answers one question about the position after a move: *could a deep search make this the move to play?*
 
-- **Input layer.** Its own 512 neurons per side, updated incrementally like the evaluator's. They start as a copy of the evaluator's 512 most important neurons, ranked by the size of their output weights, and are then fine-tuned at a tenth of the learning rate. The network therefore starts from what the evaluator already knows about the position, and learns from far fewer labels than training from scratch would need.
-- **Search context.** Three inputs that the board alone cannot provide: the depth left (÷10), the static score minus α (clipped to ±1,000 cp, ÷400), and the evaluator's expected error (clipped to 1,000, ÷200).
-- **Head.** 1,027 → 32 → 32 → 2, with ReLU, giving two probabilities: *worthy* and *safe*.
+- **Input layer.** Its own neurons per side, 32 in the small gauge model and 512 in the full one, updated incrementally as moves are made, exactly like the evaluator's. They start as a copy of the evaluator's most important neurons, ranked by the size of their output weights, and are fine-tuned at a tenth of the learning rate. The pruner therefore starts from what the evaluator already knows about a position and needs far fewer labels than a network trained from scratch.
+- **Head.** Two hidden layers of 32 with ReLU, and one output: P(worth exploring).
+- **No search context.** The pruner sees only the position. It does not see α, the depth left or the other moves. That keeps the decision what it is meant to be, a judgement about the position, and lets the search cache it by position.
 
-At a node that is not on the principal variation, not in check, has no excluded move and has 2 to 10 plies left, the search asks the network and acts on its verdict.
+| Property | Gauge model | Full model |
+|:---|---:|---:|
+| Input neurons per side | 32 | 512 |
+| Head | 64 → 32 → 32 → 1 | 1,024 → 32 → 32 → 1 |
+| Weights | ≈ 225,000 | ≈ 3.6 million |
+| File size | 409 KB | 6.5 MB |
+| Multiply–adds per move, after the incremental update | ≈ 3,100 | ≈ 34,000 |
 
-| Verdict | Condition | What the search does |
-|:---|:---|:---|
-| Worthy | P(worthy) ≥ τ_w | No forward pruning at this node (move-count, futility, history and exchange filters), if ≤ 8 plies remain and the static score is at or below α |
-| Dead | otherwise, P(safe) ≥ τ_s | Search the node 1 ply shallower, 2 if 6 or more plies remain |
-| Unsure | otherwise | The usual rules |
+*Table 4. The two sizes of the move pruner. The gauge model is trained on one core of the author's machine and tells cheaply whether an idea helps at all; the full model is trained on Kaggle.*
 
-*Table 4. The three verdicts. Thresholds τ_w and τ_s are set on held-out labels (Section 4.3).*
+![At one node the pruner keeps the first move, the moves worth exploring and a sacrifice the evaluator scores badly, and leaves the rest unsearched.](assets/paper/fig-move-pruner.svg)
 
-![At a worthy node nothing is pruned; at a dead node every move is searched shallower; elsewhere the usual rules apply.](assets/paper/fig-verdicts.svg)
+*Figure 4. The move pruner at one node, using the example of Section 1. Numbers are the evaluator's scores after each move; the pruner ignores them and answers its own question.*
 
-*Figure 4. What each verdict does to one node's subtree.*
+### 3.3 Where the pruner acts
 
-The design is the result of two failures. A per-move network that set each move's depth lost 130 to 149 Elo (Section 6.2), and a version that read the evaluator's accumulator directly through a tiny head (2 × 1,024 → 8 → 1) could not tell positions apart well enough. Giving the network its own input layer, initialised from the evaluator, fixed the second problem; asking one question per node rather than per move fixed the cost of the first.
+At every node except the root, for every move after the first, the search asks the pruner about the position after the move, unless the side to move is in check. A move that gives check can be explored but is never pruned. Two settings are compared:
+
+| Setting | Prune verdict | Explore verdict | The usual pruning rules |
+|:---|:---|:---|:---|
+| Alongside (`WorthMode 5`) | the move is not searched | the move is neither pruned nor reduced | still apply to the other moves |
+| Instead (`WorthMode 6`) | the move is not searched | the move is neither pruned nor reduced | move-count, futility, history and exchange pruning are switched off; late-move reductions remain |
+
+*Table 5. The two ways the search uses the pruner. "Instead" is the strong form of the idea: the learned decision replaces the hand-written ones.*
 
 ## 4. A budgeted decision problem
 
-### 4.1 The decision
-
-At a node *n* with *d* plies left, the search must choose how much effort the node gets. Call the choices *reduce* (search *n* to depth *d* − δ, with δ = 1, or 2 when *d* ≥ 6), *normal* (the usual rules, including their own pruning) and *protect* (no forward pruning at *n*). The engine's node budget is fixed by the clock, so every node saved here is spent elsewhere, usually as one more iteration of the whole search.
+### 4.1 Why pruning is the lever
 
 Effort grows exponentially with depth. With an effective branching factor *b*, a search to depth *D* costs about *bᴰ* nodes, so the depth reached on a budget of *N* nodes is
 
@@ -137,99 +144,80 @@ $$D \approx \frac{\log N}{\log b}.$$
 | 1.6 | 1.2 × 10⁴ | 1.5 × 10⁸ |
 | 1.3 | 1.9 × 10² | 3.6 × 10⁴ |
 
-*Table 5. Why depth cannot simply be bought. More threads or a faster network multiply N by 10 to 60, worth 3 to 6 plies at b = 2. Lowering b is the only way to much greater depth, and that is exactly what pruning does, at the risk of discarding the line that matters.*
+*Table 6. Why depth cannot simply be bought. More threads or a faster network multiply N by 10 to 60, worth 3 to 6 plies at b = 2. Lowering b is the only way to much greater depth, and that is what pruning does, at the risk of discarding the line that matters.*
 
-### 4.2 What the labels measure
+### 4.2 The decision per move
 
-A pruning decision is wrong only if it changes what the search concludes. For a node searched in a window with lower bound α, the search concludes one thing: whether the node's value is above α. Let *v*ₖ be the node's value when searched to depth *k*. We define two labels:
+At a node with *k* legal moves, alpha–beta's result is the best of the *k* moves' values. Leaving a move out changes that result only if the move would have been the best, or close enough to the best that a deeper search could make it the best. That event is the label:
 
-$$\text{safe}(n) = \mathbb{1}\left[\, v_{d-\delta} > \alpha \;\Leftrightarrow\; v_{d+3} > \alpha \,\right]$$
+$$\text{explore}(m) = \mathbb{1}\left[\, v_{15}(m) \ge v_{16}(P) - 50 \,\right]$$
 
-$$\text{worthy}(n) = \mathbb{1}\left[\, v_{d+3} > \alpha \;\wedge\; v_{d} \le \alpha \,\right]$$
+where *P* is the position, *v*₁₆(*P*) its value from a depth-16 search, and *v*₁₅(*m*) the value of move *m* from a depth-15 search of the position after it, from the mover's side, in centipawns. A move is *worth exploring* when a deep search puts it within half a pawn of the best move. Every other move is *prune*.
 
-A node is *safe* when searching it less reaches the same conclusion as searching it 3 plies more. It is *worthy* when the deeper search finds the node above α and the normal search does not: something the usual search would have missed, such as a quiet defence or a sacrifice.
-
-This replaces an earlier, looser target: a position was "worthy" when a depth-16 search beat a depth-6 search by 100 centipawns. That target counted improvements that change nothing (the first move already wins) and missed small ones that change everything (a defence worth 30 centipawns that holds a draw). It also flagged 21% to 46% of positions, which is far too many to protect without losing depth (Section 6.4).
+Pruning a move then costs something only when the pruner calls a worth-exploring move dead. Call the pruner's miss rate *q* (the share of worth-exploring moves it prunes) and the share of moves it prunes *s*. At a node the expected saving is about *s* times the cost of a move's subtree, and the expected loss is *q* times the chance that the missed move was the one that mattered. The threshold sets *q* directly.
 
 ### 4.3 Thresholds
 
-The network outputs probabilities, and the thresholds turn them into verdicts. Both are set on held-out labels:
+The pruner outputs a probability. On held-out labels, the prune threshold is set so that only a share *q* of worth-exploring moves fall below it, from cautious (*q* = 1%) to aggressive (*q* = 10%). The explore threshold protects the moves the pruner is most sure of. Each training run writes several versions, and games choose among them, because the right trade-off depends on how much depth a pruned move buys.
 
-- τ_w catches a chosen share *r* (the recall) of worthy labels; *r* = 0 never protects.
-- τ_s is the (1 − *m*) quantile of P(safe) over unsafe labels, so at most a share *m* of unsafe nodes are searched shallower; *m* = 0 never reduces.
+### 4.4 Why moves and not nodes
 
-Each training run writes several (*r*, *m*) versions, from cautious (*r* = 0.3, *m* = 0.05) to aggressive (*r* = 0, *m* = 0.2), and lets games choose among them, because the right trade-off depends on how much depth a saved node buys.
+The first versions of this network judged *nodes*, not moves (Section 6.3). At a node with *d* plies left, a node-level network decided whether to search the whole subtree 1–2 plies shallower. That question is harder in three ways:
+
+1. **It is about a bound, not a choice.** A node-level error matters whenever the subtree's result crosses α, whether or not that changes any move choice. A move-level error matters only when a move that could be best is dropped.
+2. **The first move is never at risk.** A node-level reduction shortens the best line too. The move pruner never touches the first move, so the node's value stays at least as good as that move's.
+3. **What makes a move worth exploring is visible in the position.** A move that hangs a piece for nothing, or retreats a well-placed piece, looks like what it is. Whether a subtree hides a tactical surprise at depth 13 mostly does not. Policy networks in Go and chess pick the best move about half the time from the position alone (Section 7).
 
 ## 5. Data flow and inference cost
 
-### 5.1 Harvesting labels from one search
+### 5.1 Labelling moves
 
-The obvious way to make a label is to take a node, then search it three times from an empty table: shallower, normally and deeper. That gave 67,000 labels per core-hour. Most of the work is wasted, because one deep search already contains the answer for thousands of nodes.
+Positions come from fast self-play games (3,000 nodes a move, from random openings), every fourth position, skipping positions in check and positions already decided (a deep score beyond ±15 pawns). Each position is searched to depth 16, which gives *v*₁₆(*P*) and fills the hash table. Then each legal move is searched to depth 15 with a null window just below *v*₁₆(*P*) − 50, which only has to answer "above or below", and mostly finds its answer in the table.
 
-Iterative deepening searches the root to depth 1, then 2, then 3, and so on. A node at ply *p* is therefore visited in iteration *k* with *k* − *p* plies left, in iteration *k* + 1 with one more, and so on. A single search to depth 16 or more has already searched most of its nodes shallower, at the depth asked, and 3 or more plies deeper. Stardust records every node's result during the search: exact, a lower bound or an upper bound, with the depth searched. Afterwards, each asked node is labelled from its own later and earlier results.
+![A move label: the parent is searched to depth 16, each move to depth 15 with a null window just below the best score.](assets/paper/fig-move-labels.svg)
 
-![Iterative deepening already searches each node shallower, as asked, and deeper, so every asked node in one deep search becomes a label.](assets/paper/fig-harvest.svg)
+*Figure 5. One position gives one label per legal move.*
 
-*Figure 5. Harvesting. A bound that cannot decide "above α" is dropped; so is a node whose results at one depth disagree.*
+| Label kind | What it asks | Labels per core-hour | Positive share |
+|:---|:---|---:|---:|
+| Score labels (earliest models) | did depth 12 beat depth 6 by 100 cp? | ≈ 8,000 | 21–32% "worthy" |
+| Node decisions, searched three times | is a shallower search of the node on the same side of α? | 67,000 | 83% safe |
+| Node decisions, harvested from one search | the same, read out of iterative deepening | 4,300,000 | 97% safe |
+| Node decisions, probed in the search | the same, searched in place three ways | ≈ 1,400,000 | 94% safe |
+| **Move labels** | **is the move within 50 cp of the best at depth 16?** | **≈ 240,000** | **12% explore** |
 
-Three rules keep the labels varied: positions come from self-play games (3,000 nodes a move, every 8th position), each search keeps at most one label per position and depth, and at most 150 labels per depth, so the very common shallow nodes do not crowd out the rare deep ones.
-
-| Label kind | Source | Labels per core-hour | Worthy | Safe to reduce |
-|:---|:---|---:|---:|---:|
-| Score labels, game positions | depth 12 vs depth 6, empty table | ≈ 8,000 | 21.5% | — |
-| Score labels, nodes from inside searches | depth 12 vs depth 6, empty table | ≈ 8,000 | 31.5% | — |
-| Decision labels, one node per search | that node searched 3 times, empty table | 67,000 | 3% | 83% |
-| **Harvested decision labels** | every asked node of one depth-16+ search | **4,300,000** | **1.5%** | **97%** |
-
-*Table 6. Label kinds. "Worthy" for score labels means the deep search beat the short one by 100 cp; for decision labels it is the definition in Section 4.2. Samples: 400 positions each for score labels, 300 for single-node decision labels, 20,421 for harvested labels (one core, 17 s).*
-
-The harvested labels say that searching less is safe far more often (97% against 83%). Both numbers are honest; they measure different searches. The single-node labels search from an empty table, with no move ordering history, which makes shallow searches unusually unreliable. The harvested labels come from the search as it actually runs, with its tables warm, and so describe the decisions the engine really makes.
-
-| Depth left | Labels | Safe to reduce | Worthy |
-|---:|---:|---:|---:|
-| 2 | 3,450 | 95% | 2.3% |
-| 3 | 3,450 | 96% | 1.1% |
-| 4 | 3,392 | 97% | 1.2% |
-| 5 | 3,195 | 98% | 1.9% |
-| 6 | 2,602 | 98% | 1.7% |
-| 7 | 1,662 | 98% | 1.3% |
-| 8 | 1,211 | 97% | 1.3% |
-| 9 | 825 | 97% | 0.7% |
-| 10 | 634 | 95% | 0.8% |
-
-*Table 7. Harvested labels by depth left, from one core in 17 seconds. Deep nodes are rarer because a search has fewer of them.*
+*Table 7. Every label kind used in this project. Harvested labels were fast but biased (Section 6.3). Move labels ask the question the pruner answers. The rate is for opening and early middlegame positions; complex middlegames are slower.*
 
 ### 5.2 One training round
 
-Training runs on free Kaggle CPU sessions (4 cores, up to 12 hours each, 5 at a time). A *round* takes about six hours on one session, while the other four harvest labels for the next round.
+Training runs on free Kaggle CPU sessions (4 cores, up to 12 hours each, 5 at a time). A *round* takes about six hours on one session, while the other four label moves for the next round. Each round's champion is the next round's opponent, so every round answers one question directly: is the new version better than the last one?
 
-![One round: harvest, train, set thresholds, check depth, screen, then play the new model against the last champion at 60+0.6.](assets/paper/fig-pipeline.svg)
+![One round: label moves, train, set thresholds, check depth, screen, then play the new model against the last champion at 60+0.6.](assets/paper/fig-pipeline.svg)
 
-*Figure 6. One search-worthiness round. Each round's champion is the next round's opponent, so every round answers "is the new version better than the last one?" directly.*
+*Figure 6. One move-pruner round.*
 
 | Step | Time | Output |
 |:---|---:|:---|
-| Harvest labels | 1 h | 10 to 17 million labels |
-| Train (all harvests so far, ≤ 30 million) | ≤ 40 min | one network, early stopping on held-out loss |
-| Write threshold versions | seconds | 4 versions |
-| Depth check: nodes and time to depth 13 on 40 positions, with and without | minutes | does the model buy depth? |
-| Screen each version at 10 s + 0.1 s, 80 game pairs | ≈ 1 h | the best version |
+| Label moves | 1 h | about 1 million labels per session |
+| Train on every round's labels so far | ≤ 40 min | one network, early stopping on held-out loss |
+| Write threshold versions | seconds | 3 to 4 versions |
+| Depth check: nodes and time to depth 13, with and without, and plain search one ply less | minutes | does the model buy depth? |
+| Screen each version at 10 s + 0.1 s | ≈ 1 h | the best version |
 | 60 s + 0.6 s: new vs last champion, new vs no model | remaining ≈ 3 h | the verdict and the next champion |
 
-*Table 8. One round. The depth check is fast and has little noise; the games decide.*
+*Table 8. One round. The depth check is fast; the games decide.*
 
 ### 5.3 What inference costs
 
-The network is asked at most nodes with 2 to 10 plies left, so its cost is paid millions of times a second. Its incremental first layer is cheap; the head (1,027 × 32 + 32 × 32 + 32 × 2 ≈ 34,000 multiply–adds) is not. Positions recur across iterations, so each thread caches the first layer's output by position hash (16,384 entries) and adds the context afterwards.
+The pruner is asked once per move considered, not once per node, so its cost is paid many millions of times a second. Two things keep it small. Its first layer is incremental: a move changes a few inputs, so the 32 or 512 neurons per side are updated, not recomputed. And each thread caches the first layer's output by position hash, because the same position is reached again by other move orders and in every iteration. What remains is the head: about 3,100 multiply–adds for the gauge model, 34,000 for the full one. The evaluator's own update and output layer cost the same order as the full model, which is why the gauge model is the first to be tested in games.
 
-| Configuration, endgame position | Nodes per second | Depth reached |
-|:---|---:|---:|
-| No model | 3.7 M | 30 |
-| Model, before the cache | 0.98 M | 25 |
-| Model, with the cache | 2.06 M | — |
-| Model that never acts (pure cost), fixed depth 26 | 2.76 M vs 3.43 M | same nodes |
+| Configuration (node-level network, endgame position) | Nodes per second |
+|:---|---:|
+| No model | 3.7 M |
+| Full-width network, before the cache | 0.98 M |
+| Full-width network, with the cache | 2.06 M |
 
-*Table 9. Inference cost, one thread on an Apple M2. The pure cost is about 20% in endgames and close to zero in middlegames, where evaluation dominates. A model has to save more than this in nodes to buy depth.*
+*Table 9. Inference cost measured for the earlier node-level network (512 per side, one thread, Apple M2). The move pruner is asked more often but its gauge form is ten times cheaper per call; its own cost is measured in Section 6.4.*
 
 ## 6. Experiments and results
 
@@ -253,7 +241,7 @@ Twenty-six weights adjust the hand-written rules; all zeros reproduce them exact
 
 ### 6.2 Learning individual decisions: five negative results
 
-Before the search-worthiness network, three designs learned from single decisions sampled during self-play. At a random decision the search tried one action, then searched the same move again at full depth as a reference.
+Before the second network, three designs learned from single decisions sampled during self-play. At a random decision the search tried one action, then searched the same move again at full depth as a reference.
 
 | Design | Offline result | At equal time, 50 ms per move |
 |:---|:---|---:|
@@ -282,7 +270,53 @@ The decision-level data also show the trade-off any pruning model has to manage.
 
 *Table 12. One extra ply of reduction saves about a third of the work for a few extra misses per thousand. The question is which few.*
 
-### 6.3 Strength against Stockfish
+### 6.3 Node-level verdicts, and why they failed
+
+Before the move pruner, the second network judged nodes. At a non-PV node with 2 to 10 plies left it gave one of three verdicts: *worthy* (prune nothing here), *dead* (search the whole subtree 1–2 plies shallower) or *unsure* (the usual rules). It read the board and three context inputs: the depth left, the static score minus α and the evaluator's expected error. The first versions, trained on score labels, lost 82 ± 21 Elo by protecting a third of the tree. The later ones, trained on decision labels, are the subject of this section.
+
+**The yardstick.** `stardust depth-check` searches 100 self-play positions to depth 13 with and without a model, counts the nodes, and asks how often each picks the move a depth-16 search picks. Two references keep the yardstick honest: plain search one ply shallower (the cheap way to save nodes), and random cuts of the same kind (the floor any model must beat). The second reference matters because the yardstick favours the unmodified search: the depth-16 reference is run by the same code, so any change to the search, even a harmless one, disagrees with it more often. Cutting just 1% of nodes at random costs 5 of 85 agreements.
+
+| Depth 13, 100 positions | Nodes | Same move as depth 16 |
+|:---|---:|---:|
+| No model | 1.00 | 85 |
+| No model, one ply less (depth 12) | 0.63 | 81 |
+| 1% of nodes cut at random | 0.99 | 80 |
+| 40% of nodes cut at random | 0.63 | 73 |
+| Node verdicts, harvested labels | 0.84 | 72 |
+| Same, at most one cut on any path | 0.88 | 73 |
+| Same, only the node's late moves reduced | 0.97 | 81 |
+| Node verdicts, labels probed in the search | 0.84 | 71 |
+| Same, every cut verified at full depth when it would change the parent's choice | 0.88 | 73 |
+| Cautious version, verified | 0.95 | 75 |
+
+*Table 13. Every node-level version against the two references. Models: the 32-neuron gauge model (Section 6.4), 1 million labels each.*
+
+![Nodes to depth 13 against agreement with a depth-16 search. Every node-level version sits below the line of plain search and no higher than random cuts.](assets/paper/fig-tradeoff.svg)
+
+*Figure 8. The trade-off. A useful pruner would sit above the dashed line: as accurate as plain search for fewer nodes, or more accurate for the same nodes. Every node-level version sits below it, at or below random cuts.*
+
+At equal time the result was the same: the 0.3 : 0.2 version scored 39 wins, 96 draws and 65 losses against no model (200 games at 10 s + 0.1 s, −45 ± 23 Elo).
+
+**What was ruled out.** Four explanations were tested and rejected, one at a time.
+
+1. *A bug in inference.* The engine's probabilities match the trainer's to within 0.00005 on 270 positions, and its incrementally updated inputs match a fresh computation at every node of a full search.
+2. *Biased labels.* They were biased. Harvesting read each node's result at a shallower and a deeper depth out of iterative deepening, but only about 5% of asked nodes were revisited at both depths. Those were the stable ones: 97% safe to cut, against 94% for labels probed in place. The volatile nodes, where a cut matters, were mostly dropped. Probing nodes inside the search fixed the bias but not the result (rows 4 and 8 of Table 13).
+3. *Cuts piling up along a path.* Allowing at most one cut on any path changed nothing (0.88, 73).
+4. *Cuts with no second look.* Late-move reductions are safe because a reduced move that beats α is searched again at full depth. Giving node cuts the same check helped a little (73 to 75) but saved too few nodes to matter.
+
+**The diagnosis.** On held-out labels the model is about four times better than chance: at a threshold that cuts 39% of nodes, it cuts only 10% of the risky ones. A model that sees only the depth and the score margin, and not the board, already reaches 35% at the same risk. Most of what the network learned was the margin to α, which the engine's futility pruning, null-move pruning and ProbCut already use. In the search, its chosen cuts were no better than random ones. A root decision rests on thousands of node decisions, so a 1–2% error rate per cut is far too high, and the errors the model makes are concentrated in the nodes that matter. Judging nodes was the wrong question. The move pruner asks a different one (Section 4.4).
+
+### 6.4 The move pruner
+
+| Version (moves pruned : worth-exploring moves pruned) | Nodes to depth 13 | Same move as depth 16, of 100 | vs no model, 10 s + 0.1 s | vs no model, 60 s + 0.6 s |
+|:---|---:|---:|---:|---:|
+| Gauge, alongside the rules | *pending* | *pending* | *pending* | *pending* |
+| Gauge, instead of the rules | *pending* | *pending* | *pending* | *pending* |
+| Full model, Kaggle round 1 | *pending* | *pending* | *pending* | *pending* |
+
+*Table 14. To be filled as the runs finish.*
+
+### 6.5 Strength against Stockfish
 
 Stockfish's `UCI_Elo` option limits its strength to a target rating. It is a rough yardstick, not a rating list, but it is the same yardstick for every build.
 
@@ -295,88 +329,81 @@ Stockfish's `UCI_Elo` option limits its strength to a target rating. It is a rou
 | **v1.0.0** (1,024 neurons, 41 settings) | `UCI_Elo` 3190 | **60 s + 0.6 s** | 60 | **32 / 18 / 10** | **+134 ± 59** |
 | v1.0.0 | full strength | 60 s + 0.6 s | 10 | 0 / 3 / 7 | — |
 
-*Table 13. Against strength-limited and full Stockfish, one thread each. The 512-neuron evaluator beat the 256-neuron one directly (+42 ± 21 and +24 ± 22) yet scored worse against Stockfish, which shows how noisy 100-game samples are. v1.0.0 changed the evaluator and the clock at once, so its gain cannot be split between them. The 10 games against full Stockfish are a reference point, not a measurement.*
+*Table 15. Against strength-limited and full Stockfish, one thread each. The 512-neuron evaluator beat the 256-neuron one directly (+42 ± 21 and +24 ± 22) yet scored worse against Stockfish, which shows how noisy 100-game samples are. v1.0.0 changed the evaluator and the clock at once, so its gain cannot be split between them. The 10 games against full Stockfish are a reference point, not a measurement.*
 
-At 60 s + 0.6 s both engines reach a median depth of 17, but Stockfish's deepest lines go much further (90th percentile 26 against 20), on about half Stardust's nodes per second. Its pruning and evaluation buy more depth per node. That gap is what the search-worthiness network is meant to close.
+At 60 s + 0.6 s both engines reach a median depth of 17, but Stockfish's deepest lines go much further (90th percentile 26 against 20), on about half Stardust's nodes per second. Its pruning and evaluation buy more depth per node. That gap is what the move pruner is meant to close.
 
-### 6.4 The first search-worthiness models
+### 6.6 The evaluator
 
-| Model | Labels | Test | Games | W / D / L | Elo |
-|:---|:---|:---|---:|:---:|---:|
-| Version 3, local | 280k score labels | 60 s + 0.6 s vs no model | 24 | 5 / 16 / 3 | +29 ± 55 |
-| Version 3, GPU | 238k score labels | 50 ms per move vs no model | 600 | 128 / 205 / 267 | **−82 ± 21** |
+The first eight-king-bucket evaluator gained 56 ± 19 Elo in 592 games, and its successor 33 ± 14 in 1,042 games. The 1,024-neuron evaluator's latest training run lowered held-out loss only from 0.00481 to 0.00475 before stopping (best at epoch 1 of 5). A newer candidate drew 7 of 8 games against it at 60 s + 0.6 s (+1 =7 −0) before the match was stopped to free compute for the second network. Held-out loss is a weak guide: an earlier run whose loss rose from 0.00464 to 0.00467 still won its match.
 
-*Table 14. The first models, both on score labels (Section 4.2). The first match was stopped early; the second is conclusive.*
+## 7. Why a move pruner can work, and what could stop it
 
-The verdict counts explain the loss. In a depth-14 middlegame search, the GPU model called 5,439 nodes worthy, 0 dead and 8,914 unsure: 38% of all asked nodes were protected from pruning and none were reduced. The new depth check confirms it: on 12 self-play positions, that model needed **1.31 times the nodes** and 1.38 times the time to reach depth 12. A toy model trained on 2,000 harvested labels needed 0.89 times the nodes, but picked the depth-15 move in 7 of the 12 positions against 9 without it: saving nodes is not enough on its own. The score labels taught the network that a third of all positions hide something, so it protected a third of the tree. The decision labels of Section 4.2 call 1.5% of nodes worthy, which is the scale at which protection can pay for itself.
+### 7.1 Evidence that it can work
 
-### 6.5 The evaluator
+- **Learned move selection has worked before.** Giraffe [8] paired a learned evaluator with a second network that estimated, for each move, how likely it was to be worth pursuing, and used those probabilities instead of a fixed depth to shape the tree. Its move network ranked the best move first 46% of the time and in its top three 70% of the time, and was worth 48 ± 12 Elo in 3,000 games, measured at equal nodes. Its weakness was speed: it searched about ten times slower than a conventional engine. The move pruner keeps the idea and removes the cost, by updating incrementally like an NNUE and starting from the evaluator's neurons.
+- **Per-move forward pruning has worked before.** RankCut [10] prunes late moves using what the move ordering already knows, and cut the tree by 10–40% at depths 8 to 12 inside Crafty while keeping its tactical reliability. Realization-probability search in shogi [4] set each move's depth by how likely such a move is to be played, and was the basis of strong shogi programs. Policy networks in Go and chess (AlphaZero [6], Leela) are per-move priors that decide where the search looks.
+- **The hand-written rules already prune per move.** Move-count pruning, futility pruning and history pruning all ask "is this move worth searching?". They answer from the move's place in the ordering, its history score and the static score. The pruner answers the same question from the whole position after the move, which is what a sacrifice or a quiet defence changes.
+- **The question is easy enough to learn.** Only about one move in eight is worth exploring, and most moves that are not look it: they hang material for nothing, undo a plan or walk into a known pattern. The evaluator's neurons already encode those features, and the pruner starts from them.
+- **The node-level failure does not carry over.** Every reason the node-level network failed (Section 6.3) was a property of judging subtrees: errors that matter whenever a bound flips, cuts that shorten the best line too, and a target that is mostly about the score margin. A move label is about a choice, never touches the first move, and has no margin input to lean on.
 
-The first eight-king-bucket evaluator gained 56 ± 19 Elo in 592 games, and its successor 33 ± 14 in 1,042 games. The 1,024-neuron evaluator's latest training run lowered held-out loss only from 0.00481 to 0.00475 before stopping (best at epoch 1 of 5). A newer candidate drew 7 of 8 games against it at 60 s + 0.6 s (+1 =7 −0) before the match was stopped to free compute for the search-worthiness network. Held-out loss is a weak guide: an earlier run whose loss rose from 0.00464 to 0.00467 still won its match.
+| Approach | Unit judged | Signal | Cost per decision | Reported result |
+|:---|:---|:---|:---|:---|
+| Late-move reductions, move-count pruning | move | ordering, history, static score | negligible | the backbone of every strong engine |
+| RankCut [10] | move | ordering statistics | negligible | 10–40% fewer nodes, tactics kept |
+| ProbCut, Multi-ProbCut [5, 11] | node | a shallow search | a shallow search | stronger Othello and chess programs |
+| Giraffe's move network [8] | move | a network on the position and move | about 10× slower search | +48 ± 12 Elo at equal nodes |
+| Stardust node verdicts | node | a network on the position and search context | ≈ 34,000 multiply–adds | no better than random cuts (Section 6.3) |
+| **Stardust move pruner** | **move** | **a network on the position after the move** | **≈ 3,100 multiply–adds (gauge)** | ***pending*** |
 
-### 6.6 Search-worthiness rounds
+*Table 16. Where the move pruner sits among pruning methods.*
 
-| Round | Labels | Depth check: nodes to depth 13 | vs no model, 60 s + 0.6 s | vs last champion, 60 s + 0.6 s | Champion after |
-|:---|---:|---:|---:|---:|:---|
-| Baseline: version 3 on all score labels | 14 label runs | *pending* | *pending* | — | — |
-| Round 1: version 4, harvested labels | *pending* | *pending* | *pending* | — (first round) | *pending* |
-| Round 2 | *pending* | *pending* | *pending* | *pending* | *pending* |
+### 7.2 What could stop it
 
-*Table 15. To be filled as rounds finish. The baseline finishes on 14 December 2026, round 1 on 15 December.*
+- **The positions it is asked about are not the positions it learned from.** Labels come from game positions; in the search it is asked about every position the tree reaches, including absurd ones a few plies deep. The same shift hurt the decision models of Section 6.2. If it does here, labels can be taken from positions inside the depth-16 search as well.
+- **"Within 50 cp of the best" depends on the other moves.** The pruner sees one position, not its siblings. In a position where every move loses, the best move is still worth exploring, and the pruner cannot see that nothing else is better. Policy networks live with the same limit; giving the pruner the parent's static score as a context input is one remedy.
+- **A missed move can be fatal.** Pruning the only defence loses the game. The threshold limits how many worth-exploring moves are pruned, but one in a hundred, over millions of nodes, is still many. Moves that give check are never pruned, and the first move is always searched.
+- **The cost.** The pruner is asked once per move, not once per node. If its savings in nodes are smaller than its cost in time, it loses even when its decisions are good, as the full node-level network did in endgames.
+- **The ranker that lost.** A per-move ranker built earlier in this project lost 130 to 149 Elo (Table 11). It used hand-made features, local labels ("would this move have beaten α?") and added depth to moves it liked, so the tree grew threefold. The move pruner differs in all three: it reads the position, its labels come from a depth-16 search, and it never adds depth beyond the normal search.
 
-**A small local gauge.** To learn cheaply how much the network's size matters, we also train a model about 16 times smaller on one core of the author's machine: 32 input neurons per side instead of 512, then the same 32 → 32 → 2 head (about 225,000 weights against 3.6 million). On 1,031,039 labels harvested locally in 13 minutes, it trained in under a minute (best held-out loss at epoch 7 of 12).
-
-| Small model version (recall : dead-miss) | Nodes to depth 13 | Time to depth 13 | Same move as depth 16, of 40 |
-|:---|---:|---:|---:|
-| No model | 1.000 | 1.000 | 33 |
-| 0.5 : 0.1 | 0.999 | 0.954 | 28 |
-| 0.3 : 0.05 | 0.940 | 1.019 | 29 |
-| 0 : 0.1 (reduce only) | 0.753 | 0.767 | 26 |
-| 0.3 : 0.2 | 0.760 | 0.752 | 28 |
-
-*Table 16. The gauge model's depth check on 40 self-play positions. Reducing "dead" nodes saves up to a quarter of the nodes, but at a fixed depth the chosen move matches a deeper search less often. The trade is only settled at equal time, by games.*
-
-At equal time the trade went against the model: the 0.3 : 0.2 version scored 39 wins, 96 draws and 65 losses against no model (200 games at 10+0.1, about −45 ± 23 Elo). The quarter of nodes it saves does not pay for the moves it gets wrong, so the gauge model is a measuring tool, not a candidate.
-
-## 7. Explorations
-
-Techniques from other games that could transfer to this design, and where each stands.
+## 8. Explorations
 
 | Idea | From | Status in Stardust |
 |:---|:---|:---|
 | Realization-probability search: depth set by move probability | Shogi [4] | Built as the per-move ranker; lost (Table 11) |
 | ProbCut: cut when a shallow search predicts the deep one | Othello [5] | In the engine, constants learned |
-| Multi-ProbCut: several depth pairs, confidence per game stage | Othello | Proposal: harvested results give every depth pair for free |
-| Policy priors guiding the search | Go (AlphaZero) [6] | Proposal: order quiet moves by P(worthy) of the child |
+| Multi-ProbCut: several depth pairs, confidence per game stage | Othello [11] | Proposal |
+| Policy priors guiding the search | Go (AlphaZero) [6] | The move pruner is a binary policy; ordering moves by P(explore) is next |
 | Sequential halving at the root | Go (Gumbel AlphaZero) | Proposal: time allocation among root moves |
 | Auxiliary outputs beyond the score | Go (KataGo) | In the engine: the evaluator predicts its own error |
 | Comparison training on the deep search's move | Shogi (Bonanza) | Proposal: a second loss for the evaluator |
 
 *Table 17. Ideas from other games.*
 
-Three directions follow from the results so far.
+Three directions follow.
 
-- **Root-level labels.** A node's label still asks a local question (above α or not). The question that matters is whether the move played at the root changes. Replaying a search with one decision changed answers it exactly, at far higher cost per label (Figure 8). Harvested labels could pick which nodes are worth replaying.
-- **Move-level verdicts.** The network judges a node; the losses in Table 11 came from judging moves one at a time. A hybrid would ask the node-level network once and use the child positions' P(worthy) only to choose which late moves keep their full depth.
-- **Deeper nodes.** The network acts at 2 to 10 plies left. Above that the savings per decision are larger and the decisions rarer, so inference costs relatively less.
+- **Labels from inside the tree.** Label the moves of positions the depth-16 search itself visits, not only game positions, so the pruner learns about the positions it is really asked about.
+- **Order by the pruner.** P(explore) is also a move-ordering signal. Searching likely moves first makes alpha–beta cut more, independently of any pruning.
+- **Root-level checks.** Replaying a search with one decision changed shows whether the move finally played changes (Figure 9). It is too expensive for training but the cleanest test of individual decisions.
 
-![Two searches restore the same state and differ at one veto decision before their final choices are scored.](assets/paper/paired-replay.svg)
+![Two searches restore the same state and differ at one decision before their final choices are scored.](assets/paper/paired-replay.svg)
 
-*Figure 8. Proposed root-level labels: replay a search with one decision changed, and score each version's final move with a deeper reference search.*
+*Figure 9. Proposed root-level check: replay a search with one decision changed, and score each version's final move with a deeper reference search.*
 
-## 8. Limitations
+## 9. Limitations
 
 - **Small samples against Stockfish.** The headline result is 60 games (±59 Elo). Rating-list results from CCRL will replace it.
 - **`UCI_Elo` is not a rating list.** Limited Stockfish plays deliberately weaker moves, and its strength depends on the time control.
-- **Correlated labels.** Labels from one search share a root and a game. Training holds out 5% of labels at random rather than whole games, so the held-out loss is optimistic. A game-level split is needed before reporting held-out accuracy.
-- **Harvested labels depend on the search that made them.** They describe the engine with no model. Once a model changes the search, the positions it visits change too, which is why every model is judged by games, never by held-out loss alone.
-- **Hardware.** Local results are from one Apple M2; Kaggle results from 4-core cloud CPUs. Elo differences from different machines and builds cannot be added.
+- **The depth-check yardstick favours the unmodified search** (Section 6.3). It is used with random-cut and shallower-search references and only to screen; games decide.
+- **Correlated labels.** Labels from one position share a parent, and positions from one game share a history. Training holds out 5% of labels at random rather than whole games, so the held-out loss is optimistic.
+- **Labels depend on the search that made them.** They describe the engine with no pruner. Once the pruner changes the search, the positions it visits change too.
+- **Hardware.** Local results are from one Apple M2, one core at a time; Kaggle results from 4-core cloud CPUs. Elo differences from different machines and builds cannot be added.
 
-## 9. Conclusion
+## 10. Conclusion
 
-Doubling Stardust's evaluator changed its static scores by less than half a pawn in most positions and brought them no closer to a network 8.6 times larger, yet it changed the chosen move in a third of positions, more than one extra ply does. A compact evaluator knows nearly as much; whether its different choices are better is the match still to be played. The largest gains in this project came from the search: learning its 41 constants from game results gave more than 150 Elo across three rounds, and v1.0.0 scored +134 ± 59 against Stockfish at its 3190 setting with a 12.6 MB network.
+A second network inside an alpha–beta search should not try to be a second evaluator. Doubling Stardust's evaluator changed its scores by less than half a pawn in most positions; what an engine lacks is depth in the right lines. We asked a network to judge whole subtrees, and it did no better than cutting at random, however its labels and its cuts were arranged. The question it was asked was about bounds, and the answer it learned was mostly the score margin the search already knew.
 
-Models that learned single pruning decisions all lost, by up to 149 Elo, and the first search-worthiness models lost because they protected a third of the tree. The current design asks one question per node, learns from labels that test the search's own decision, and makes those labels 65 times faster by reading them out of a search that has already been run. Whether it buys enough depth to pay for itself is measured round by round, each version against the last, at 60 s + 0.6 s.
+The move pruner asks the question a player asks: is this move worth a deeper look? It reads the position after the move with neurons borrowed from the evaluator, it is trained on what a depth-16 search says about every legal move, and it never touches the move the search is following. Learned move selection has bought strength before, at a high price in speed; this design keeps the price at a few thousand multiply–adds per move. Whether that buys enough depth is measured round by round, each version against the last, at 60 s + 0.6 s.
 
 ## References
 
@@ -398,6 +425,10 @@ Models that learned single pruning decisions all lost, by up to 149 Elo, and the
 
 [9] Björnsson, Y. & Marsland, T. A. (2000). [Risk management in game-tree pruning](https://doi.org/10.1016/S0020-0255(99)00097-3). *Information Sciences*, 122, 23–41.
 
+[10] Lim, Y. J. & Lee, W. S. (2006). [RankCut: A domain independent forward pruning method for games](https://www.comp.nus.edu.sg/~leews/publications/AAAI06-161.pdf). *Proceedings of AAAI 2006*.
+
+[11] Jiang, A. X. & Buro, M. (2003). [First experimental results of ProbCut applied to chess](https://www.cs.ubc.ca/~jiang/papers/mpc_main.pdf). *Advances in Computer Games 10*.
+
 ## Appendix A. Reproducing the results
 
 ```bash
@@ -406,16 +437,14 @@ cargo build --release
 target/release/stardust compare-nets --a nets/archive/stardust-512.nnue --b nets/stardust.nnue --count 10000 --depth 10 --csv nets-cmp.csv
 node assets/paper/figures.mjs nets-cmp.csv          # redraws every figure
 python3 assets/paper/stockfish_compare.py nets-cmp.csv 3000   # Table 2, needs stockfish on PATH; analysis only
-# Section 5: harvested labels, and a model's depth check
-target/release/stardust gen-worth --out labels.bin --count 20000 --depth 16 --decide 2 --threads 1
-target/release/stardust depth-check --worth model.worth --depth 13 --count 40
-# Section 6.6: the small local gauge model (one core)
-scripts/worth-small.sh data/worth-small/harvest-1.bin
+# Section 5: move labels, and a gauge pruner
+target/release/stardust gen-worth --out moves.bin --count 250000 --depth 16 --decide 4 --threads 1
+python3 kaggle/train_worth.py --data moves.bin --net nets/stardust.nnue --out pruner.worth --width 32 --layers 32,32
+# Sections 6.3 and 6.4: depth checks (WorthMode 0-4 node verdicts, 3 random control, 5 and 6 move pruner)
+target/release/stardust depth-check --worth pruner.worth --mode 5 --depth 13 --count 100 --seed 7
+target/release/stardust depth-check --worth node.worth --mode 3 --random 400 --depth 13 --count 100 --seed 7
 # Section 6.1: learned search constants
 target/release/stardust learn-pruning --out p.prune --games 30000 --nodes 6000 --threads 8
-# Rounds on Kaggle
-python3 kaggle/launch.py harvest 1 2 3 4
-python3 kaggle/launch.py worth-round 1
 ```
 
 ## Appendix B. Data availability
@@ -429,4 +458,6 @@ python3 kaggle/launch.py worth-round 1
 - **Facts to check in the handwritten draft.** Deep Blue beat Kasparov in May 1997 (it lost their 1996 match). Stockfish dates from 2008; NNUE arrived in Stockfish 12, in September 2020. "Stockfish 19" (or 17, 18) is a version number, not a search depth. 10¹²⁰ is Shannon's estimate of possible *games*; the number of legal *positions* is about 10⁴⁴. Chess is finite, so it is not NP-hard in the formal sense (generalised n × n chess is EXPTIME-complete); "far too large to search exhaustively" says what you mean.
 - **"8,000 vs 500 neurons".** No 8,000-neuron evaluator exists for this engine. Section 2 compares 512 and 1,024 neurons (same data, same trainer) and, for scale, Stockfish's 109 MiB network. Training a wider network would be the clean test; it costs more GPU time than the project has spent on the evaluator so far.
 - **Conclusion numbers.** Use measured results only: v1.0.0 against `UCI_Elo` 3190 (+134 ± 59) and the 10 games against full Stockfish. Rating claims about Stockfish itself ("3900") are not ours to make.
+- **The central claim is not measured yet.** Section 6.4 is empty until the move pruner's games finish. Keep the abstract's last sentence until then, and write the conclusion's last paragraph from those numbers.
+- **The node-level story is a result, not a detour.** Section 6.3 is the evidence that the question matters: same network, same data, same engine, and only the unit judged changed.
 - **Before submission.** Split labels by game before training; fix the primary time control, the minimum effect worth detecting and the stopping rule in advance; repeat the round results across seeds; archive per-pair results, binaries, model hashes and seeds; add author details, contributions and funding.

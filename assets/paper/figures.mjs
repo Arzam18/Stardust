@@ -37,30 +37,84 @@ const label = (x, y, t, size = 13, color = MUTED, anchor = 'middle', weight = 40
   `<text x="${x}" y="${y}" font-size="${size}" fill="${color}" text-anchor="${anchor}" font-weight="${weight}">${esc(t)}</text>`;
 const write = (name, text) => { writeFileSync(join(HERE, name), text); console.log('wrote', name); };
 
-// Figure: the two networks and where each acts in the search.
+// Figure: the two networks. The evaluator scores positions; the move pruner
+// looks at the position after each move and says explore or prune.
 {
   let b = '';
-  b += box(20, 150, 150, 70, 'Position', ['pieces, side to move']);
-  b += box(230, 40, 250, 90, 'Evaluator (NNUE)', ['768 inputs × 8 king buckets', '→ 1,024 per side (incremental)'], EVAL);
-  b += box(540, 40, 200, 90, 'Two outputs', ['score', 'expected error'], EVAL);
-  b += box(230, 240, 250, 90, 'Search-worthiness input', ['512 per side, own weights', 'started from the evaluator'], WORTH);
-  b += box(540, 240, 200, 90, '+ search context', ['depth left, margin to α,', 'evaluator error'], WORTH);
-  b += box(800, 240, 170, 90, '32 → 32 → 2', ['P(worthy), P(safe)'], WORTH);
-  b += box(800, 40, 170, 90, 'Search', ['PVS, 41 learned', 'pruning settings']);
-  b += arrow([[170, 175], [200, 175], [200, 85], [226, 85]]);
-  b += arrow([[170, 195], [200, 195], [200, 285], [226, 285]]);
-  b += arrow([[480, 85], [536, 85]]);
-  b += arrow([[740, 85], [796, 85]]);
-  b += arrow([[480, 285], [536, 285]]);
-  b += arrow([[740, 285], [796, 285]]);
-  b += arrow([[650, 130], [650, 236]], true);
-  b += label(660, 190, 'error feeds the context', 12, MUTED, 'start');
-  b += arrow([[355, 130], [355, 236]], true, WORTH);
-  b += label(365, 190, 'copy of the top 512 neurons', 12, MUTED, 'start');
-  b += arrow([[885, 240], [885, 134]]);
-  b += label(895, 180, 'verdict per node', 12, MUTED, 'start');
-  b += label(500, 372, 'Worthy: nothing pruned here.   Dead: searched 1–2 plies shallower.   Unsure: the usual rules.', 14, TEXT);
-  write('fig-architecture.svg', svg(1000, 392, b, 'The evaluator scores positions; the search-worthiness network reads its own copy of the board and the search context and tells the search where to spend depth.'));
+  b += box(20, 150, 160, 70, 'Position after', ['a candidate move']);
+  b += box(240, 40, 260, 90, 'Evaluator (NNUE)', ['768 inputs × 8 king buckets', '→ 1,024 per side (incremental)'], EVAL);
+  b += box(560, 40, 190, 90, 'Two outputs', ['score', 'expected error'], EVAL);
+  b += box(240, 240, 260, 90, 'Move pruner input', ['32 (gauge) or 512 per side', 'own weights, incremental'], WORTH);
+  b += box(560, 240, 190, 90, '32 → 32 → 1', ['P(worth exploring)'], WORTH);
+  b += box(810, 40, 170, 90, 'Search', ['PVS, learned', 'search constants']);
+  b += box(810, 240, 170, 90, 'Verdict per move', ['explore: full depth', 'prune: not searched'], WORTH, 0.12);
+  b += arrow([[180, 175], [210, 175], [210, 85], [236, 85]]);
+  b += arrow([[180, 195], [210, 195], [210, 285], [236, 285]]);
+  b += arrow([[500, 85], [556, 85]]);
+  b += arrow([[750, 85], [806, 85]]);
+  b += arrow([[500, 285], [556, 285]]);
+  b += arrow([[750, 285], [806, 285]]);
+  b += arrow([[895, 240], [895, 134]]);
+  b += arrow([[370, 130], [370, 236]], true, WORTH);
+  b += label(380, 190, 'starts as a copy of the evaluator’s', 12, MUTED, 'start');
+  b += label(380, 205, 'most important neurons', 12, MUTED, 'start');
+  b += label(500, 372, 'The evaluator says how good a position is. The pruner says whether a deeper look could make this move the one to play.', 14, TEXT);
+  write('fig-architecture.svg', svg(1000, 392, b, 'The evaluator scores positions; the move pruner looks at the position after each move and says whether it is worth exploring.'));
+}
+
+// Figure: the move pruner at one node.
+{
+  let b = '';
+  const node = (x, y, r, tone, fill) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${tone}" stroke-width="1.8"/>`;
+  const edge = (x1, y1, x2, y2, tone = INK, dash = false) => `<path d="M${x1} ${y1} L${x2} ${y2}" stroke="${tone}" stroke-width="1.6"${dash ? ' stroke-dasharray="4 4"' : ''}/>`;
+  const cx = 480;
+  b += label(cx, 30, 'A quiet middlegame position: the evaluator says 0.00', 16, TEXT, 'middle', 700);
+  b += node(cx, 70, 13, INK, '#ffffff');
+  // [static score after the move, verdict, note]
+  const kids = [
+    ['+0.1', 'first', 'searched first (best so far)'],
+    ['−0.2', 'explore', ''],
+    ['−0.9', 'prune', ''],
+    ['−1.4', 'prune', ''],
+    ['−3.0', 'explore', 'a sacrifice: deep search likes it'],
+    ['−0.6', 'prune', ''],
+    ['−2.1', 'prune', ''],
+  ];
+  kids.forEach(([score, v, note], i) => {
+    const x = 120 + i * 120, y = 140;
+    const live = v !== 'prune';
+    const tone = v === 'explore' ? WORTH : v === 'first' ? INK : '#bbbbbb';
+    b += edge(cx, 83, x, y - 10, live ? INK : GRID, !live);
+    b += node(x, y, 10, tone, v === 'explore' ? '#fde3d6' : '#ffffff');
+    b += label(x + 15, y + 5, score, 12.5, TEXT, 'start');
+    if (live) {
+      const len = v === 'first' ? 150 : 150;
+      b += `<path d="M${x} ${y + 10} L${x - 16} ${y + 10 + len} L${x + 16} ${y + 10 + len} Z" fill="${tone}" fill-opacity="0.10" stroke="${tone}" stroke-width="1"/>`;
+      b += label(x, y + 182, v === 'first' ? 'always searched' : 'explore', 13, v === 'explore' ? WORTH : INK, 'middle', 700);
+    } else {
+      b += label(x, y + 30, '×', 18, '#999999');
+      b += label(x, y + 52, 'prune', 13, MUTED);
+    }
+    if (note && v === 'explore') b += label(x, y + 200, note, 12, WORTH);
+  });
+  b += label(cx, 372, 'Numbers: the evaluator’s score after each move, for the side moving. Triangles: subtrees searched at full depth. × = never searched.', 13, TEXT);
+  b += label(cx, 392, 'The pruner does not score positions. It answers one question per move: could a deep search make this the move to play?', 13, TEXT);
+  write('fig-move-pruner.svg', svg(960, 410, b, 'At one node the move pruner keeps the moves worth exploring, including a sacrifice the evaluator scores badly, and leaves the rest unsearched.'));
+}
+
+// Figure: how a move label is made.
+{
+  let b = '';
+  b += box(30, 40, 250, 96, 'Position P', ['from a self-play game', 'searched to depth 16', '→ best score V'], INK);
+  b += box(360, 40, 250, 96, 'Each legal move m', ['the position after m', 'searched to depth 15', 'null window at V − 50'], INK);
+  b += box(690, 22, 240, 62, 'explore', ['m scores ≥ V − 50'], WORTH, 0.12);
+  b += box(690, 96, 240, 62, 'prune', ['m scores < V − 50'], MUTED, 0.06);
+  b += arrow([[280, 88], [356, 88]]);
+  b += arrow([[610, 70], [686, 55]]);
+  b += arrow([[610, 106], [686, 125]]);
+  b += label(480, 192, 'P’s search fills the hash table, so each move’s search is cheap: about 240,000 labels an hour on one core.', 13, TEXT);
+  b += label(480, 214, 'Every label is judged by a depth-16 search. No other engine’s evaluations are used.', 13, TEXT);
+  write('fig-move-labels.svg', svg(960, 236, b, 'A move label: the parent is searched to depth 16, each move to depth 15 with a null window just below the best score.'));
 }
 
 // Figure: one node, revisited by iterative deepening, becomes a label.
@@ -85,9 +139,9 @@ const write = (name, text) => { writeFileSync(join(HERE, name), text); console.l
 {
   let b = '';
   b += box(20, 40, 190, 90, 'Self-play games', ['3,000 nodes a move', 'every 8th position']);
-  b += box(260, 40, 210, 90, 'Harvest', ['depth-16+ search per position', '≤150 labels per depth'], WORTH);
+  b += box(260, 40, 210, 90, 'Label moves', ['depth 16 per position', 'every legal move'], WORTH);
   b += box(520, 40, 190, 90, 'Train', ['≤30M labels, 40 min', 'early stopping'], WORTH);
-  b += box(760, 40, 210, 90, 'Three versions', ['worthy / dead thresholds', 'set on held-out labels'], WORTH);
+  b += box(760, 40, 210, 90, 'Prune thresholds', ['keep 95–99% of moves', 'worth exploring'], WORTH);
   b += box(760, 190, 210, 90, 'Depth check', ['nodes and time to depth 13', 'with and without'], INK);
   b += box(520, 190, 190, 90, 'Screen', ['10+0.1 vs no model', 'best version goes on'], INK);
   b += box(260, 190, 210, 90, '60+0.6 games', ['vs last champion', 'vs no model'], INK);
@@ -102,10 +156,10 @@ const write = (name, text) => { writeFileSync(join(HERE, name), text); console.l
   b += arrow([[115, 280], [115, 318], [365, 318], [365, 284]], true);
   b += label(240, 338, 'the opponent in the next round', 12);
   b += label(495, 22, 'About six hours on one 4-core Kaggle CPU session; four more sessions harvest labels for the next round.', 13, TEXT);
-  write('fig-pipeline.svg', svg(990, 352, b, 'One search-worthiness round: harvest, train, set thresholds, check depth, screen, then play the new model against the last champion at 60+0.6.'));
+  write('fig-pipeline.svg', svg(990, 352, b, 'One move-pruner round: label moves, train, set thresholds, check depth, screen, then play the new model against the last champion at 60+0.6.'));
 }
 
-// Figure: what the verdicts do to one node's subtree.
+// Figure: what the node-level verdicts (the earlier design) did to one node's subtree.
 {
   let b = '';
   const node = (x, y, r, tone, fill) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${tone}" stroke-width="1.8"/>`;
@@ -135,6 +189,47 @@ const write = (name, text) => { writeFileSync(join(HERE, name), text); console.l
   });
   b += label(480, 330, 'Triangles: the subtree each move gets (taller = searched deeper). × = pruned without a search.', 13, TEXT);
   write('fig-verdicts.svg', svg(960, 348, b, 'At a node the model calls worthy nothing is pruned; at a dead node every move is searched shallower; elsewhere the usual rules apply.'));
+}
+
+// Chart: nodes to depth 13 against agreement with a depth-16 search, for every
+// way of cutting tried (assets/paper/depth-checks.csv, from `stardust depth-check`).
+{
+  const rows = readFileSync(join(HERE, 'depth-checks.csv'), 'utf8').trim().split('\n').slice(1).map(l => {
+    const [key, group, what, nodes, agree] = l.split(',');
+    return { key, group, what, nodes: +nodes, agree: +agree };
+  });
+  const W = 1000, H = 470, L = 70, T = 30, PW = 520, PH = 360;
+  const x0 = 0.55, x1 = 1.05, y0 = 65, y1 = 90;
+  const px = v => L + ((v - x0) / (x1 - x0)) * PW, py = v => T + PH - ((v - y0) / (y1 - y0)) * PH;
+  const tone = { baseline: INK, control: '#8c8c8c', node: WORTH, move: EVAL };
+  let b = '';
+  for (let v = 0.6; v <= 1.0001; v += 0.1) b += `<path d="M${px(v)} ${T} V${T + PH}" stroke="${GRID}"/>` + label(px(v), T + PH + 20, v.toFixed(1), 12);
+  for (let v = 65; v <= 90; v += 5) b += `<path d="M${L} ${py(v)} H${L + PW}" stroke="${GRID}"/>` + label(L - 8, py(v) + 4, v, 12, MUTED, 'end');
+  const a = rows.find(r => r.key === 'A'), c = rows.find(r => r.key === 'B');
+  b += `<path d="M${px(c.nodes)} ${py(c.agree)} L${px(a.nodes)} ${py(a.agree)}" stroke="${INK}" stroke-width="1.4" stroke-dasharray="5 4"/>`;
+  b += label(px(0.80), py(83.6) + 22, 'plain search, depth 12 → 13', 12, INK);
+  for (const r of rows) {
+    b += `<circle cx="${px(r.nodes)}" cy="${py(r.agree)}" r="9" fill="${tone[r.group]}" stroke="#ffffff" stroke-width="2"/>`;
+    b += `<text x="${px(r.nodes)}" y="${py(r.agree) + 4}" font-size="10.5" font-weight="700" fill="#ffffff" text-anchor="middle">${esc(r.key)}</text>`;
+  }
+  b += label(L + PW / 2, T + PH + 46, 'Nodes to reach depth 13, relative to no model', 14, TEXT);
+  b += `<text transform="translate(22 ${T + PH / 2}) rotate(-90)" font-size="14" fill="${TEXT}" text-anchor="middle">Same move as depth 16, of 100</text>`;
+  // Key, grouped.
+  let y = T + 6;
+  const names = { baseline: 'Plain search', control: 'Random controls', node: 'Node-level verdicts (earlier design)', move: 'Move pruner' };
+  for (const g of ['baseline', 'control', 'node', 'move']) {
+    const rs = rows.filter(r => r.group === g);
+    if (!rs.length) continue;
+    b += label(L + PW + 30, y + 12, names[g], 13, TEXT, 'start', 700);
+    y += 22;
+    for (const r of rs) {
+      b += `<circle cx="${L + PW + 40}" cy="${y + 7}" r="8" fill="${tone[g]}"/>` + `<text x="${L + PW + 40}" y="${y + 11}" font-size="10" font-weight="700" fill="#fff" text-anchor="middle">${esc(r.key)}</text>`;
+      b += label(L + PW + 56, y + 12, r.what, 12.5, MUTED, 'start');
+      y += 21;
+    }
+    y += 8;
+  }
+  write('fig-tradeoff.svg', svg(W, H, b, 'Nodes to depth 13 against agreement with a depth-16 search: every node-level design sits below the line of plain search.'));
 }
 
 // Chess boards and the evaluator scatter plot, from compare-nets output.
