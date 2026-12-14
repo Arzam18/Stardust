@@ -336,6 +336,8 @@ The first eight-king-bucket evaluator gained 56 ± 19 Elo in 592 games, and its 
 
 *Table 16. The gauge model's depth check on 40 self-play positions. Reducing "dead" nodes saves up to a quarter of the nodes, but at a fixed depth the chosen move matches a deeper search less often. The trade is only settled at equal time, by games.*
 
+At equal time the trade went against the model: the 0.3 : 0.2 version scored 39 wins, 96 draws and 65 losses against no model (200 games at 10+0.1, about −45 ± 23 Elo). The quarter of nodes it saves does not pay for the moves it gets wrong, so the gauge model is a measuring tool, not a candidate.
+
 ## 7. Explorations
 
 Techniques from other games that could transfer to this design, and where each stands.
