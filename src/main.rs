@@ -27,6 +27,8 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   worth-eval          search-worthiness probability of --fen with --worth (version 4: --depth --margin --uncertainty)
   depth-check         nodes and time to --depth with and without --worth, and agreement with a
                       search --extra plies deeper, on --count self-play positions (--seed --net)
+  compare-nets        how two networks differ on --count self-play positions: static scores and
+                      the move each picks at --depth (--a --b --seed --csv)
   gen-worth           search-worthiness labels: --out --count --depth --shallow --seed --threads --tree --decide (2: harvest trees) --net
   train-nnue          --data --out --hidden --epochs --threads --kings flat|buckets
   nnue-loss           loss of --net on the first --count positions of --data (.bin)
@@ -248,6 +250,7 @@ fn run(cmd: &str, o: &Options) -> CliResult {
         }
         "epd" => run_epd(cmd, o),
         "depth-check" => depth_check(o),
+        "compare-nets" => compare_nets(o),
         _ => Err(format!("unknown command {cmd}\n{USAGE}")),
     }
 }
@@ -446,5 +449,91 @@ fn depth_check(o: &Options) -> Result<(), String> {
         t1 / t0,
         depth + extra
     );
+    Ok(())
+}
+
+/// How differently two evaluation networks see the same positions: their static
+/// scores, and the move a search with each picks at a fixed depth.
+fn compare_nets(o: &Options) -> Result<(), String> {
+    let load = |key: &str| -> Result<std::sync::Arc<Network>, String> {
+        Ok(std::sync::Arc::new(Network::load(&o.get(key, String::new())?)?))
+    };
+    let (a, b) = (load("a")?, load("b")?);
+    let depth = o.get("depth", 10i32)?;
+    let count = o.get("count", 1000usize)?;
+    let mut rng = stardust::types::Rng(o.get("seed", 1u64)?.wrapping_mul(0x9E37_79B9) | 1);
+    let mut csv = match o.0.get("csv") {
+        Some(path) => {
+            Some(std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| e.to_string())?))
+        }
+        None => None,
+    };
+    let mut player = Searcher::new(16, Evaluator::Nnue(b.clone()));
+    let (mut sa, mut sb) = (
+        Searcher::new(16, Evaluator::Nnue(a.clone())),
+        Searcher::new(16, Evaluator::Nnue(b.clone())),
+    );
+    let (mut diffs, mut xs, mut ys) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut same_move, mut same_ply, mut searched) = (0usize, 0usize, 0usize);
+    while xs.len() < count {
+        let mut board = selfplay::random_opening(&mut rng, &mut player, 300);
+        let plies = rng.below(80);
+        for _ in 0..plies {
+            let fast = Limits { nodes: Some(2000), ..Default::default() };
+            let best = player.search(&board, &[], fast, |_| {}).best;
+            if best == stardust::types::Move::NONE {
+                break;
+            }
+            board.make_move(best);
+        }
+        if board.legal_moves().is_empty() || board.in_check() {
+            continue;
+        }
+        let x = a.evaluate(&a.refresh(&board), &board).score;
+        let y = b.evaluate(&b.refresh(&board), &board).score;
+        if let Some(f) = csv.as_mut() {
+            use std::io::Write;
+            writeln!(f, "{x},{y},{}", board.fen()).map_err(|e| e.to_string())?;
+        }
+        xs.push(x as f64);
+        ys.push(y as f64);
+        diffs.push((x - y).abs());
+        if depth > 0 && xs.len() % 4 == 0 {
+            sa.clear();
+            sb.clear();
+            let limits = || Limits { depth: Some(depth), ..Default::default() };
+            let ma = sa.search(&board, &[], limits(), |_| {}).best;
+            let mb = sb.search(&board, &[], limits(), |_| {}).best;
+            sb.clear();
+            let deeper = Limits { depth: Some(depth + 1), ..Default::default() };
+            let mb1 = sb.search(&board, &[], deeper, |_| {}).best;
+            same_move += (ma == mb) as usize;
+            same_ply += (mb == mb1) as usize;
+            searched += 1;
+        }
+    }
+    let n = xs.len() as f64;
+    let (mx, my) = (xs.iter().sum::<f64>() / n, ys.iter().sum::<f64>() / n);
+    let cov: f64 = xs.iter().zip(&ys).map(|(x, y)| (x - mx) * (y - my)).sum();
+    let vx: f64 = xs.iter().map(|x| (x - mx).powi(2)).sum();
+    let vy: f64 = ys.iter().map(|y| (y - my).powi(2)).sum();
+    diffs.sort_unstable();
+    let share = |cp: i32| diffs.iter().filter(|&&d| d <= cp).count() as f64 / n * 100.0;
+    let sign = xs.iter().zip(&ys).filter(|(x, y)| x.abs() >= 50.0 || y.abs() >= 50.0);
+    let (agree, decided) =
+        sign.fold((0, 0), |(a, d), (x, y)| (a + (x.signum() == y.signum()) as usize, d + 1));
+    println!("{} positions: correlation {:.3}, mean |difference| {:.1} cp, median {} cp, 90th percentile {} cp",
+        xs.len(), cov / (vx * vy).sqrt(), diffs.iter().sum::<i32>() as f64 / n, diffs[diffs.len() / 2], diffs[diffs.len() * 9 / 10]);
+    println!("within 25 cp {:.1}%, within 50 cp {:.1}%, within 100 cp {:.1}%; same side ahead where either says 50+ cp: {:.1}% of {decided}",
+        share(25), share(50), share(100), agree as f64 / decided.max(1) as f64 * 100.0);
+    if searched > 0 {
+        let pct = |k: usize| k as f64 / searched as f64 * 100.0;
+        println!(
+            "same move at depth {depth}: {same_move} of {searched} ({:.1}%); --b at depth {depth} and {}: {:.1}%",
+            pct(same_move),
+            depth + 1,
+            pct(same_ply)
+        );
+    }
     Ok(())
 }

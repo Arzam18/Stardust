@@ -22,27 +22,29 @@ The goal is to stand level with Stockfish at full strength. That is roughly a 40
 ## 1. Search-worthiness model (first priority)
 
 - [x] Labels compare a deep search with a depth-6 search, not the static score
-- [x] All 5 of Kaggle's CPU slots label; training runs on the GPU
+- [x] All 5 of Kaggle's CPU slots work on it; training runs on CPU (the GPU queue held a 20-second job for 8 hours)
 - [x] First model on the new labels (280k): +29 ± 55 after 24 games at 60+0.6, stopped early
 - [x] Label the positions the search actually asks about, from inside searches (`--tree`), at depth 12 against 6: about 4× the labels per hour of depth 16
 - [ ] Model on 1M+ tree labels; test with the same evaluator on both sides: `BASE=nets/stardust.nnue scripts/quick.sh nets/stardust.nnue new.worth`
 - [x] First GPU model (238k game-position labels): −82 ± 21 in 600 games at 50 ms. It flags 46% of positions worthy (no pruning there) and only 2% dead, so it costs pruning and buys no depth
 - [ ] Tune the worthy and dead thresholds by match, not by recall (#4): every training run now screens six versions, from today's to dead-only
-- [ ] Inference speed: up to 3.7× fewer nodes per second in endgames with the model on (#11)
 - [x] Decision labels: nodes from real searches, testing the actual verdicts (is searching less safe? does deeper find more?), about 8× the labels per hour (`gen-worth --decide 1`)
 - [x] Harvested labels: every asked node of a depth-16+ search, judged by the same search's own shallower and 3+ deeper results, about 4M labels an hour per core (`gen-worth --decide 2`)
 - [x] Rounds of about six hours, each model played against the last champion at 60+0.6 (`launch.py worth-round N`)
+- [x] Depth check in every round: nodes and time to a fixed depth with and without the model (`stardust depth-check`). The GPU model above needed 1.31× the nodes, which explains its loss
+- [ ] Round 1 (15 Dec), then a round every ~6 hours; build in the first champion that beats no model at 60+0.6
 - [x] Search context as inputs: depth left, margin to alpha, evaluator uncertainty (#21); model version 4 has two outputs, worthy and safe
 - [x] Verdict statistics after each search (#26)
 - [x] Cache the model's first layer by position (#11): 2× faster with a model in endgames
 - [ ] Faster inference, so it can be asked at more nodes (#11)
 - [ ] Widen where it acts: deeper nodes (now 2 to 10 plies), and move-level verdicts for late moves
 - [ ] Build the winning model into the binary (like `nets/stardust.nnue`) once it passes at 60+0.6
-- [ ] One million labels, then ten million; retrain at each step
+- [x] One million labels, then ten million: harvesting makes 10-17 million per Kaggle session-hour
 
 ## 2. Evaluator (NNUE)
 
 - [ ] Get the GPU training running again and beat the archived 512 network (#3, #12)
+- [ ] Direct 512 vs 1024 match at 60+0.6: the paper's cleanest test of evaluator width (static scores already agree with correlation 0.99, `stardust compare-nets`)
 - [ ] **Hidden layers** after the input layer (for example 1024 → 16 → 32 → 1 per output bucket). Every top engine has them; ours goes straight from 1024 to the output
 - [ ] Threat inputs (#14)
 - [ ] Grow the data: a billion positions (#5), without duplicates (#20)
@@ -67,6 +69,5 @@ The goal is to stand level with Stockfish at full strength. That is roughly a 40
 
 ## Compute plan
 
-- Kaggle: 4 CPU slots label for the search-worthiness model, 1 slot makes evaluator data (self-play, alternating with Lichess games scored by Stardust), and the GPU alternates between the two trainers.
-- Update: all 5 CPU slots now label for the search-worthiness model; its training runs in a CPU slot (the GPU queue held a 20-second job for 8 hours) and tests itself: threshold versions screened at 10+0.1, the best played at 60+0.6.
-- The author's machine: one background thread of labelling (under 20% of the CPU), plus the long test matches.
+- Kaggle (5 CPU sessions at a time): one runs search-worthiness rounds, one after another; the other four harvest labels for the next round (2 hours each). The keeper script on the author's machine starts them as slots free up. NNUE data is paused; `DATA=1` gives it a slot back.
+- The author's machine runs no training. Local work stays under 20% of the CPU: tests, short checks and the paper's measurements.

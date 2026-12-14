@@ -27,7 +27,9 @@ Every training position is scored by Stardust itself, from its own games and fro
 |---|---|---:|---|---:|
 | Stockfish, `UCI_Elo` 3190 | 60 s + 0.6 s | 60 | 32 / 18 / 10 | **+134 ± 59** |
 
-One thread each, December 2026. Stockfish's `UCI_Elo` setting is a rough yardstick, not a rating list, so this puts Stardust somewhere above 3190 on that scale; official ratings will come from CCRL and CEGT.
+One thread each, December 2026. Stockfish's `UCI_Elo` setting is a rough yardstick, not a rating list, so this puts Stardust somewhere above 3190 on that scale. Version 1.0.0 has been submitted to CCRL for an official rating.
+
+The search-worthiness network is still being trained: it is not built into the release yet, and loads with the UCI option `WorthFile`. New versions are trained and tested against each other every few hours ([TRAINING.md](TRAINING.md)).
 
 ## Run it
 
