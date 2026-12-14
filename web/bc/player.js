@@ -130,9 +130,62 @@ window.addEventListener('keydown', unlockAudio)
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-function mouse(type, clientX, clientY, buttons = 0) {
+function macPoint(touch) {
+  const rect = canvas.getBoundingClientRect()
+  return {
+    x: Math.max(0, Math.min(511, (touch.clientX - rect.left) * 512 / rect.width)),
+    y: Math.max(0, Math.min(341, (touch.clientY - rect.top) * 342 / rect.height)),
+  }
+}
+
+// Some WebKit sessions deliver relative motion instead of absolute positions.
+// Identify the running 4 MiB Mac Plus by MemTop, ScrnBase and the cursor bounds.
+// Leave other emulator layouts alone.
+function macCursor() {
+  const heap = window.HEAPU8
+  if (!heap) return
+  const view = new DataView(heap.buffer)
+  for (let base = 0; base <= view.byteLength - 0x400000; base += 4) {
+    if (view.getUint32(base + 0x108) === 0x400000 &&
+        view.getUint32(base + 0x824) === 0x3fa700 &&
+        view.getUint32(base + 0x834) === 0 &&
+        view.getUint32(base + 0x838) === (342 << 16 | 512)) {
+      return new DataView(heap.buffer, base, 0x900)
+    }
+  }
+}
+
+let cursor
+let absolute = false
+function onTarget(x, y) {
+  if (!cursor) return true
+  return Math.abs(cursor.getUint16(0x830) - y) < 3 &&
+    Math.abs(cursor.getUint16(0x832) - x) < 3
+}
+
+// Apple Technical Note DV520: update MTemp and RawMouse together and copy
+// CrsrCouple to CrsrNew. The Mac handles the redraw and button events normally.
+function positionCursor(x, y) {
+  const point = Math.round(y) << 16 | Math.round(x)
+  cursor.setUint32(0x828, point)
+  cursor.setUint32(0x82c, point)
+  cursor.setUint8(0x8ce, cursor.getUint8(0x8cf))
+}
+
+canvas.addEventListener('mousemove', event => {
+  if (!absolute) return
+  event.stopImmediatePropagation()
+  const { x, y } = macPoint(event)
+  positionCursor(x, y)
+}, true)
+
+function mouse(type, x, y, buttons = 0) {
+  if (absolute && type === 'mousemove') return positionCursor(x, y)
+  const rect = canvas.getBoundingClientRect()
   canvas.dispatchEvent(new MouseEvent(type, {
-    clientX, clientY, buttons, bubbles: true, cancelable: true, view: window,
+    clientX: rect.left + x * rect.width / 512,
+    clientY: rect.top + y * rect.height / 342,
+    buttons, bubbles: true, cancelable: true, view: window,
   }))
 }
 
@@ -174,8 +227,9 @@ function touch(event) {
   event.stopImmediatePropagation()
   if (event.type === 'touchstart') {
     if (finger) return
-    const { identifier, clientX, clientY } = event.changedTouches[0]
-    const point = { identifier, startX: clientX, startY: clientY, x: clientX, y: clientY }
+    const first = event.changedTouches[0]
+    const { x, y } = macPoint(first)
+    const point = { identifier: first.identifier, startX: x, startY: y, x, y }
     point.released = new Promise(resolve => { point.finish = resolve })
     finger = point
     input = input.then(() => tap(point))
@@ -184,8 +238,7 @@ function touch(event) {
   const current = Array.from(event.changedTouches).find(t => t.identifier === finger?.identifier)
   if (!current) return
   if (event.type === 'touchmove') {
-    finger.x = current.clientX
-    finger.y = current.clientY
+    Object.assign(finger, macPoint(current))
     if (finger.pressed) mouse('mousemove', finger.x, finger.y, 1)
   } else {
     release(event.type === 'touchcancel')
@@ -198,16 +251,18 @@ for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
 window.addEventListener('blur', () => release(true))
 
 async function click(x, y, count = 2) {
-  function send(type, buttons = 0) {
-    const rect = canvas.getBoundingClientRect()
-    mouse(type, rect.left + x * rect.width / 512, rect.top + y * rect.height / 342, buttons)
-  }
-  send('mousemove')
+  mouse('mousemove', x, y)
   await settle(180, 6)
+  if (!onTarget(x, y)) {
+    absolute = true
+    positionCursor(x, y)
+    await settle(100, 4)
+    if (!onTarget(x, y)) return
+  }
   for (let i = 0; i < count; i++) {
-    send('mousedown', 1)
+    mouse('mousedown', x, y, 1)
     await settle(75, 3)
-    send('mouseup')
+    mouse('mouseup', x, y)
     await settle(75, 3)
   }
 }
@@ -291,6 +346,7 @@ async function launch() {
           await click(23, 105)
           await wait(700)
         } else if ((disk > .72 && disk < .99) || (disk > .01 && disk < .28)) {
+          if (stage < 3) cursor = macCursor()
           advance(3)
           await click(471, 104)
           await wait(400)
