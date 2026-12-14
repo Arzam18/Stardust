@@ -402,6 +402,7 @@ fn depth_check(o: &Options) -> Result<(), String> {
     let count = o.get("count", 40usize)?;
     let mode = o.get("mode", 0u8)?;
     let random = o.get("random", 400u64)?;
+    let prune_depth = o.get("prune-depth", 4i32)?;
     let mut rng = stardust::types::Rng(o.get("seed", 1u64)?.wrapping_mul(0x9E37_79B9) | 1);
     let evaluator = match o.0.get("net") {
         Some(path) => Evaluator::Nnue(std::sync::Arc::new(Network::load(path)?)),
@@ -414,6 +415,7 @@ fn depth_check(o: &Options) -> Result<(), String> {
             s.worth = Some(worth.clone());
             s.worth_mode = mode;
             s.worth_random = random;
+            s.worth_prune_depth = prune_depth;
         }
         let start = Instant::now();
         let r = s.search(board, &[], Limits { depth: Some(d), ..Default::default() }, |_| {});

@@ -79,6 +79,7 @@ pub fn run() {
                 say("option name EvalFile type string default <empty>");
                 say("option name WorthFile type string default <empty>");
                 say("option name WorthMode type spin default 0 min 0 max 6");
+                say("option name WorthPruneDepth type spin default 4 min 0 max 64");
                 say("option name PruningFile type string default <empty>");
                 say("option name SyzygyPath type string default <empty>");
                 say("option name Clear Hash type button");
@@ -173,6 +174,10 @@ impl Uci {
                 .filter(|&m| m <= 6)
                 .map(|m| s.worth_mode = m)
                 .ok_or_else(|| format!("WorthMode takes 0 to 6, not {value}")),
+            "worthprunedepth" => value
+                .parse::<i32>()
+                .map(|d| s.worth_prune_depth = d.clamp(0, 64))
+                .map_err(|_| format!("WorthPruneDepth takes a number, not {value}")),
             "worthfile" => crate::worth::Worth::load(value).map(|w| s.worth = Some(Arc::new(w))),
             "syzygypath" => crate::syzygy::init(if unset { "" } else { value }).map(|n| {
                 if n > 0 {

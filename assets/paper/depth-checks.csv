@@ -9,3 +9,7 @@ D,control,40% of nodes cut at random,0.628,73
 4,node,Node verdicts (in-search labels),0.839,71
 5,node,Same; cut verified at full depth,0.875,73
 6,node,Cautious version; verified,0.950,75
+M1,move,Pruner everywhere; 21% of moves,0.667,55
+M2,move,Pruner everywhere; 34% of moves,0.524,42
+M3,move,Pruner after the rules; ≤4 plies left,0.864,74
+M4,move,Pruner after the rules; ≤2 plies left,0.886,79

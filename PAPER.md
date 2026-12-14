@@ -8,7 +8,7 @@
 
 A chess engine spends most of its time deciding which moves not to look at. Modern engines make that decision with hand-written rules and tuned constants, and use a neural network (NNUE) only to score positions. We propose a second, small network with a different job. The evaluator says how good a position is. The *search-worthiness network*, or *move pruner*, looks at the position after a candidate move and says whether a deeper look could make that move the one to play: **explore** or **prune**. It is trained on one question per move, answered by a depth-16 search: does the move score within 50 centipawns of the best move? About one move in eight does. The pruner starts from the evaluator's own most important neurons, updates incrementally like the evaluator, and costs about 3,000 multiply–adds per move in its smallest form.
 
-We report five things. First, the design came out of a negative result: a network that judged whole nodes (search this subtree shallower or not) did no better than cutting the same number of nodes at random, with labels taken from inside the real search and with every cut verified at full depth. Every node-level version reached a depth-16 search's move less often than plain search one ply shallower, while saving fewer nodes. Second, the labels for the move pruner cost little: the parent's depth-16 search fills the hash table, so each move's depth-15 search is cheap, about 240,000 labels per core-hour. Third, doubling the evaluator barely changes what it says (correlation 0.989 between 512 and 1,024 neurons) but does change which move it plays in a third of positions. Fourth, learning the search's 41 pruning constants from game results gave the largest single gain so far (+43, +91 and +26 Elo in three rounds). Fifth, Stardust v1.0.0 scored +134 ± 59 Elo against Stockfish limited to `UCI_Elo` 3190 at 60 s + 0.6 s. The move pruner's effect on playing strength is being measured now.
+We report five things. First, the design came out of a negative result: a network that judged whole nodes (search this subtree shallower or not) did no better than cutting the same number of nodes at random, with labels taken from inside the real search and with every cut verified at full depth. Every node-level version reached a depth-16 search's move less often than plain search one ply shallower, while saving fewer nodes. Second, the labels for the move pruner cost little: the parent's depth-16 search fills the hash table, so each move's depth-15 search is cheap, about 240,000 labels per core-hour. Third, doubling the evaluator barely changes what it says (correlation 0.989 between 512 and 1,024 neurons) but does change which move it plays in a third of positions. Fourth, learning the search's 41 pruning constants from game results gave the largest single gain so far (+43, +91 and +26 Elo in three rounds). Fifth, Stardust v1.0.0 scored +134 ± 59 Elo against Stockfish limited to `UCI_Elo` 3190 at 60 s + 0.6 s. A first, small move pruner trained on 4,000 positions came closest of all designs to plain search one ply shallower, but did not beat it; full-size models trained on Kaggle are being measured now.
 
 **Keywords:** computer chess, alpha–beta search, forward pruning, learned move selection, NNUE evaluation, self-play
 
@@ -293,7 +293,7 @@ Before the move pruner, the second network judged nodes. At a non-PV node with 2
 
 ![Nodes to depth 13 against agreement with a depth-16 search. Every node-level version sits below the line of plain search and no higher than random cuts.](assets/paper/fig-tradeoff.svg)
 
-*Figure 8. The trade-off. A useful pruner would sit above the dashed line: as accurate as plain search for fewer nodes, or more accurate for the same nodes. Every node-level version sits below it, at or below random cuts.*
+*Figure 8. The trade-off. A useful pruner would sit above the dashed line: as accurate as plain search for fewer nodes, or more accurate for the same nodes. Every node-level version sits below it, at or below random cuts. Blue: the first move-pruner versions (Section 6.4); the best of them is the closest to the line so far, but still below it.*
 
 At equal time the result was the same: the 0.3 : 0.2 version scored 39 wins, 96 draws and 65 losses against no model (200 games at 10 s + 0.1 s, −45 ± 23 Elo).
 
@@ -308,13 +308,26 @@ At equal time the result was the same: the 0.3 : 0.2 version scored 39 wins, 96 
 
 ### 6.4 The move pruner
 
-| Version (moves pruned : worth-exploring moves pruned) | Nodes to depth 13 | Same move as depth 16, of 100 | vs no model, 10 s + 0.1 s | vs no model, 60 s + 0.6 s |
-|:---|---:|---:|---:|---:|
-| Gauge, alongside the rules | *pending* | *pending* | *pending* | *pending* |
-| Gauge, instead of the rules | *pending* | *pending* | *pending* | *pending* |
-| Full model, Kaggle round 1 | *pending* | *pending* | *pending* | *pending* |
+The first gauge pruner (32 neurons per side) was trained on one core on 106,617 move labels from about 4,000 self-play positions, 14.8% of them worth exploring. On held-out labels it can prune 21% of moves while losing 5% of the worth-exploring ones, or 34% while losing 10%. Random pruning would lose 21% and 34%, so it is 3.4 to 4 times better than chance.
 
-*Table 14. To be filled as the runs finish.*
+| Version | Moves pruned (held-out) | Worth-exploring moves lost (held-out) | Where it prunes | Nodes to depth 13 | Time to depth 13 | Same move as depth 16, of 100 |
+|:---|---:|---:|:---|---:|---:|---:|
+| No model | — | — | — | 1.00 | 1.00 | 85 |
+| No model, one ply less | — | — | — | 0.63 | 0.63 | 81 |
+| Gauge, alongside the rules | 21% | 5% | everywhere, before the rules | 0.67 | 1.11 | 55 |
+| Gauge, alongside the rules | 34% | 10% | everywhere, before the rules | 0.52 | 0.90 | 42 |
+| Gauge, alongside the rules | 21% | 5% | ≤ 4 plies left, after the rules; reduce higher up | 0.86 | 1.09 | 74 |
+| Gauge, alongside the rules | 21% | 5% | ≤ 2 plies left, after the rules; reduce higher up | 0.89 | 1.09 | 79 |
+| Gauge, instead of the rules | 21% | 5% | ≤ 4 plies left; reduce higher up | 1.65 | 1.82 | 73 |
+
+*Table 14. First depth checks of the move pruner, 100 self-play positions. Games against no model at 10 s + 0.1 s and 60 s + 0.6 s follow for the best version (issue #32).*
+
+The first version failed clearly, and in two ways. **It cost time:** it was asked about every move, before the usual rules had pruned most of them, so it reached depth 13 with two thirds of the nodes and still took longer. **It pruned the wrong moves:** agreement fell from 85 to 55, far below random node cuts (73). Pruning a move outright near the root is a large bet. At a node where the opponent is refuting the last move, the refutation is the move that must not be dropped; dropping it makes a bad line look good, and that error travels straight to the root. A miss rate of 5% on held-out game positions is also far too optimistic for the positions a search really meets, most of which no game would reach. The second version asks the pruner only about moves the rules keep, prunes outright only near the leaves, and higher up turns a prune verdict into a reduction of two more plies, searched again in full if the reduced move beats α, as late-move reductions do. That recovered most of the agreement (79 of 100 when pruning with at most 2 plies left), but not enough: plain search one ply shallower agrees 81 times with 0.63 of the nodes. And the pruner still costs more time than it saves (1.09 times the time for 0.89 times the nodes).
+
+Using it *instead of* the rules showed how much the rules prune: with the gauge pruner alone, the search needed 1.65 times the nodes. The rules leave out far more moves than a pruner that is allowed to lose only 5% of the worth-exploring ones. The gauge pruner is too weak to replace them yet; its labels come from only 4,000 positions.
+
+Three things limit this first pruner, and each has a fix in progress: too few labels (the Kaggle rounds make about a million per session), labels from game positions only (issue #30), and its cost per call (issue #28).
+
 
 ### 6.5 Strength against Stockfish
 

@@ -150,6 +150,9 @@ pub struct Searcher {
     worth_path: [bool; MAX_PLY + 2],
     /// Moves the move pruner (modes 5 and 6) left out, for reports.
     pub moves_pruned: u64,
+    /// The move pruner leaves a dead move out only with at most this many plies
+    /// left; higher up it reduces it instead.
+    pub worth_prune_depth: i32,
     /// Set while a dead node at this ply is searched shallower first (mode 4).
     worth_verify: [bool; MAX_PLY + 2],
     worth_counts: [WorthCounts; WORTH_BUCKETS],
@@ -256,6 +259,7 @@ impl Searcher {
             worth_path: [false; MAX_PLY + 2],
             worth_verify: [false; MAX_PLY + 2],
             moves_pruned: 0,
+            worth_prune_depth: 4,
             worth_counts: [WorthCounts::default(); WORTH_BUCKETS],
             eval_cache: vec![(0, Eval { score: 0, uncertainty: 0 }); EVAL_CACHE],
             worth_cache: vec![(0, [0.0; crate::worth::MAX_LAYER]); WORTH_CACHE],
@@ -370,6 +374,7 @@ impl Searcher {
                 h.worth = self.worth.clone();
                 h.worth_mode = self.worth_mode;
                 h.worth_random = self.worth_random;
+                h.worth_prune_depth = self.worth_prune_depth;
                 h.pruning = self.pruning;
                 h.stop = done.clone();
                 let depth = limits.depth;
@@ -1088,36 +1093,11 @@ impl Searcher {
             self.tt.prefetch(next.hash);
             let gives_check = next.in_check();
 
-            // The move pruner (modes 5 and 6): the model looks at the position
-            // after the move and says whether it is worth exploring. Dead: the
-            // move is not searched at all. Worthy: nothing prunes or reduces it.
-            let mut explore = false;
-            if self.worth_mode >= 5
-                && ply > 0
-                && index > 0
-                && !in_check
-                && best > -MATE_BOUND
-                && excluded.is_none()
-                && self.worth.is_some()
-            {
-                self.line[ply + 1] = next;
-                self.worth_ready[ply + 1] = false;
-                match self.verdict(&next, ply + 1, &[0.0; crate::worth::CONTEXT]) {
-                    crate::worth::Verdict::Dead if !gives_check => {
-                        self.moves_pruned += 1;
-                        continue;
-                    }
-                    crate::worth::Verdict::Worthy => explore = true,
-                    _ => {}
-                }
-            }
-
             if ply > 0
                 && best > -MATE_BOUND
                 && !in_check
                 && !gives_check
                 && !worthy
-                && !explore
                 && self.worth_mode != 6
             {
                 if quiet {
@@ -1139,6 +1119,36 @@ impl Searcher {
                 let limit = self.pruning.exchange(depth, quiet);
                 if depth <= 6 && !board.see_ge(m, limit) {
                     continue;
+                }
+            }
+
+            // The move pruner (modes 5 and 6): the model looks at the position
+            // after the move and says whether it is worth exploring. It is asked
+            // only about moves the usual rules keep. Dead: with few plies left
+            // the move is not searched at all; higher up it is reduced 2 plies
+            // more (searched again in full if it beats alpha). Worthy: it is
+            // not reduced.
+            let (mut explore, mut dead_reduce) = (false, 0);
+            if self.worth_mode >= 5
+                && ply > 0
+                && index > 0
+                && !in_check
+                && best > -MATE_BOUND
+                && excluded.is_none()
+                && self.worth.is_some()
+            {
+                self.line[ply + 1] = next;
+                self.worth_ready[ply + 1] = false;
+                match self.verdict(&next, ply + 1, &[0.0; crate::worth::CONTEXT]) {
+                    crate::worth::Verdict::Dead if !gives_check => {
+                        if depth <= self.worth_prune_depth {
+                            self.moves_pruned += 1;
+                            continue;
+                        }
+                        dead_reduce = 2;
+                    }
+                    crate::worth::Verdict::Worthy => explore = true,
+                    _ => {}
                 }
             }
 
@@ -1198,7 +1208,7 @@ impl Searcher {
                         margin: eval.score - alpha,
                         uncertainty: eval.uncertainty,
                     };
-                    r = (self.pruning.reduction(&ctx) + dead_late as i32)
+                    r = (self.pruning.reduction(&ctx) + dead_late as i32 + dead_reduce)
                         .clamp(0, (new_depth - 1).max(0));
                     if explore {
                         r = 0;

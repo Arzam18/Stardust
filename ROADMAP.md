@@ -27,7 +27,9 @@ The model looks at the position after each move and says explore or prune (PAPER
 - [x] Engine: `WorthMode=5` (alongside the usual pruning) and `WorthMode=6` (instead of it)
 - [x] Trainer: one-output model from move labels, prune threshold set by the share of worth-exploring moves it may lose
 - [x] First gauge pruner (32 per side, 106k labels from one core): prunes 34% of moves while losing 10% of worth-exploring ones, 3.4× better than chance
-- [ ] Depth checks of the gauge pruner in modes 5 and 6 (running)
+- [x] Depth checks of the gauge pruner: everywhere 55/100 (bad); after the rules, pruning with ≤ 2 plies left and reducing higher up: 79/100 at 0.89× nodes, 1.09× time; one ply less is 81 at 0.63×. Instead of the rules (mode 6): 1.65× nodes. Not yet better than plain search
+- [x] Ask only about moves the usual rules keep; prune outright only near the leaves (`WorthPruneDepth`, default 4), reduce 2 more plies higher up (#28, #29)
+- [ ] Cut the pruner's cost per call: time is still 0.2 above the node ratio (#28)
 - [ ] Games: gauge pruner vs no model, 10+0.1 screen, then 60+0.6
 - [ ] Kaggle rounds on move labels (notebooks switched; next round picks it up)
 - [ ] Labels from positions inside the depth-16 search, not only game positions

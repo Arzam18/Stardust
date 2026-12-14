@@ -198,19 +198,19 @@ const write = (name, text) => { writeFileSync(join(HERE, name), text); console.l
     const [key, group, what, nodes, agree] = l.split(',');
     return { key, group, what, nodes: +nodes, agree: +agree };
   });
-  const W = 1000, H = 470, L = 70, T = 30, PW = 520, PH = 360;
-  const x0 = 0.55, x1 = 1.05, y0 = 65, y1 = 90;
+  const W = 1000, H = 560, L = 70, T = 30, PW = 520, PH = 450;
+  const x0 = 0.5, x1 = 1.05, y0 = 40, y1 = 90;
   const px = v => L + ((v - x0) / (x1 - x0)) * PW, py = v => T + PH - ((v - y0) / (y1 - y0)) * PH;
   const tone = { baseline: INK, control: '#8c8c8c', node: WORTH, move: EVAL };
   let b = '';
   for (let v = 0.6; v <= 1.0001; v += 0.1) b += `<path d="M${px(v)} ${T} V${T + PH}" stroke="${GRID}"/>` + label(px(v), T + PH + 20, v.toFixed(1), 12);
-  for (let v = 65; v <= 90; v += 5) b += `<path d="M${L} ${py(v)} H${L + PW}" stroke="${GRID}"/>` + label(L - 8, py(v) + 4, v, 12, MUTED, 'end');
+  for (let v = 40; v <= 90; v += 10) b += `<path d="M${L} ${py(v)} H${L + PW}" stroke="${GRID}"/>` + label(L - 8, py(v) + 4, v, 12, MUTED, 'end');
   const a = rows.find(r => r.key === 'A'), c = rows.find(r => r.key === 'B');
   b += `<path d="M${px(c.nodes)} ${py(c.agree)} L${px(a.nodes)} ${py(a.agree)}" stroke="${INK}" stroke-width="1.4" stroke-dasharray="5 4"/>`;
-  b += label(px(0.80), py(83.6) + 22, 'plain search, depth 12 → 13', 12, INK);
+  b += label(px(0.80), py(83.6) - 10, 'plain search, depth 12 → 13', 12, INK);
   for (const r of rows) {
     b += `<circle cx="${px(r.nodes)}" cy="${py(r.agree)}" r="9" fill="${tone[r.group]}" stroke="#ffffff" stroke-width="2"/>`;
-    b += `<text x="${px(r.nodes)}" y="${py(r.agree) + 4}" font-size="10.5" font-weight="700" fill="#ffffff" text-anchor="middle">${esc(r.key)}</text>`;
+    b += `<text x="${px(r.nodes)}" y="${py(r.agree) + 4}" font-size="${r.key.length > 1 ? 8.5 : 10.5}" font-weight="700" fill="#ffffff" text-anchor="middle">${esc(r.key)}</text>`;
   }
   b += label(L + PW / 2, T + PH + 46, 'Nodes to reach depth 13, relative to no model', 14, TEXT);
   b += `<text transform="translate(22 ${T + PH / 2}) rotate(-90)" font-size="14" fill="${TEXT}" text-anchor="middle">Same move as depth 16, of 100</text>`;
@@ -223,13 +223,13 @@ const write = (name, text) => { writeFileSync(join(HERE, name), text); console.l
     b += label(L + PW + 30, y + 12, names[g], 13, TEXT, 'start', 700);
     y += 22;
     for (const r of rs) {
-      b += `<circle cx="${L + PW + 40}" cy="${y + 7}" r="8" fill="${tone[g]}"/>` + `<text x="${L + PW + 40}" y="${y + 11}" font-size="10" font-weight="700" fill="#fff" text-anchor="middle">${esc(r.key)}</text>`;
+      b += `<circle cx="${L + PW + 40}" cy="${y + 7}" r="8" fill="${tone[g]}"/>` + `<text x="${L + PW + 40}" y="${y + 11}" font-size="${r.key.length > 1 ? 8 : 10}" font-weight="700" fill="#fff" text-anchor="middle">${esc(r.key)}</text>`;
       b += label(L + PW + 56, y + 12, r.what, 12.5, MUTED, 'start');
       y += 21;
     }
     y += 8;
   }
-  write('fig-tradeoff.svg', svg(W, H, b, 'Nodes to depth 13 against agreement with a depth-16 search: every node-level design sits below the line of plain search.'));
+  write('fig-tradeoff.svg', svg(W, H, b, 'Nodes to depth 13 against agreement with a depth-16 search: no node-level design and no move-pruner version so far sits above the line of plain search.'));
 }
 
 // Chess boards and the evaluator scatter plot, from compare-nets output.
