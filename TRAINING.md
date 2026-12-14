@@ -78,6 +78,15 @@ python3 kaggle/launch.py worth-round 1
 python3 kaggle/launch.py worth-round 2
 ```
 
+**A small local gauge.** `scripts/worth-small.sh` trains a model about 16 times
+smaller on this machine only: its own input layer has 32 neurons per side
+instead of 512, followed by the same two hidden layers (32, 32) and two outputs
+(about 225,000 weights against 3.6 million, a 409 KB file against 6.5 MB).
+Labels come from `gen-worth --decide 2 --threads 1` (about 1.5 million an hour on
+one core), and both labelling and training use a single core. It answers
+quickly whether a label or threshold change helps at all, and how much the
+larger model's extra width is worth, before a Kaggle round spends six hours on it.
+
 For manual runs, turn **Internet** on in both notebooks. For `worth.ipynb`,
 use **Accelerator: None** and change `SEED` for each label run. For
 `worth-train.ipynb`, use **Accelerator: None** and add the completed labelling notebook

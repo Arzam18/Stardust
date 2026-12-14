@@ -324,6 +324,18 @@ The first eight-king-bucket evaluator gained 56 ± 19 Elo in 592 games, and its 
 
 *Table 15. To be filled as rounds finish. The baseline finishes on 14 December 2026, round 1 on 15 December.*
 
+**A small local gauge.** To learn cheaply how much the network's size matters, we also train a model about 16 times smaller on one core of the author's machine: 32 input neurons per side instead of 512, then the same 32 → 32 → 2 head (about 225,000 weights against 3.6 million). On 1,031,039 labels harvested locally in 13 minutes, it trained in under a minute (best held-out loss at epoch 7 of 12).
+
+| Small model version (recall : dead-miss) | Nodes to depth 13 | Time to depth 13 | Same move as depth 16, of 40 |
+|:---|---:|---:|---:|
+| No model | 1.000 | 1.000 | 33 |
+| 0.5 : 0.1 | 0.999 | 0.954 | 28 |
+| 0.3 : 0.05 | 0.940 | 1.019 | 29 |
+| 0 : 0.1 (reduce only) | 0.753 | 0.767 | 26 |
+| 0.3 : 0.2 | 0.760 | 0.752 | 28 |
+
+*Table 16. The gauge model's depth check on 40 self-play positions. Reducing "dead" nodes saves up to a quarter of the nodes, but at a fixed depth the chosen move matches a deeper search less often. The trade is only settled at equal time, by games.*
+
 ## 7. Explorations
 
 Techniques from other games that could transfer to this design, and where each stands.
@@ -338,7 +350,7 @@ Techniques from other games that could transfer to this design, and where each s
 | Auxiliary outputs beyond the score | Go (KataGo) | In the engine: the evaluator predicts its own error |
 | Comparison training on the deep search's move | Shogi (Bonanza) | Proposal: a second loss for the evaluator |
 
-*Table 16. Ideas from other games.*
+*Table 17. Ideas from other games.*
 
 Three directions follow from the results so far.
 
@@ -395,6 +407,8 @@ python3 assets/paper/stockfish_compare.py nets-cmp.csv 3000   # Table 2, needs s
 # Section 5: harvested labels, and a model's depth check
 target/release/stardust gen-worth --out labels.bin --count 20000 --depth 16 --decide 2 --threads 1
 target/release/stardust depth-check --worth model.worth --depth 13 --count 40
+# Section 6.6: the small local gauge model (one core)
+scripts/worth-small.sh data/worth-small/harvest-1.bin
 # Section 6.1: learned search constants
 target/release/stardust learn-pruning --out p.prune --games 30000 --nodes 6000 --threads 8
 # Rounds on Kaggle

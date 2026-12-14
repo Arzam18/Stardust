@@ -32,6 +32,7 @@ The goal is to stand level with Stockfish at full strength. That is roughly a 40
 - [x] Harvested labels: every asked node of a depth-16+ search, judged by the same search's own shallower and 3+ deeper results, about 4M labels an hour per core (`gen-worth --decide 2`)
 - [x] Rounds of about six hours, each model played against the last champion at 60+0.6 (`launch.py worth-round N`)
 - [x] Depth check in every round: nodes and time to a fixed depth with and without the model (`stardust depth-check`). The GPU model above needed 1.31× the nodes, which explains its loss
+- [x] A small local gauge model, about 16× smaller (32 per side → 32 → 32 → 2), trained on one core (`scripts/worth-small.sh`)
 - [ ] Round 1 (15 Dec), then a round every ~6 hours; build in the first champion that beats no model at 60+0.6
 - [x] Search context as inputs: depth left, margin to alpha, evaluator uncertainty (#21); model version 4 has two outputs, worthy and safe
 - [x] Verdict statistics after each search (#26)
