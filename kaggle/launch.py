@@ -3,6 +3,7 @@
     python3 kaggle/launch.py data   FILE...      # upload positions as a private dataset
     python3 kaggle/launch.py gen    SEED...      # start one self-play notebook per seed (CPU)
     python3 kaggle/launch.py games  SEED...      # score a month of Lichess games with Stardust (CPU)
+    python3 kaggle/launch.py leela N REPO FILE   # convert one Leela-scored binpack from Hugging Face (CPU)
     python3 kaggle/launch.py tune                # retune the 41 search settings (CPU)
     python3 kaggle/launch.py worth  [SEED...]    # move-pruner labels: every legal move judged by a depth-16 search (CPU)
     python3 kaggle/launch.py harvest [SEED...]   # the same, named stardust-harvest-SEED: only these feed rounds
@@ -113,6 +114,10 @@ elif what == "games":
     for seed in sys.argv[2:] or ["1"]:
         push(f"stardust-games-{seed}", f"stardust-games-{seed}",
              notebook("games.ipynb", {"SEED": int(seed)}), gpu=False)
+elif what == "leela":
+    n, repo, file = int(sys.argv[2]), sys.argv[3], sys.argv[4]
+    push(f"stardust-leela-{n}", f"stardust-leela-{n}",
+         notebook("leela.ipynb", {"N": n, "REPO": repo, "FILE": file}), gpu=False)
 elif what == "tune":
     push("stardust-tune", "stardust-tune", notebook("tune.ipynb", {}), gpu=False)
 elif what == "worth":
@@ -153,7 +158,7 @@ elif what == "train":
     # Continues the installed network on all the data so far.
     hours = float(sys.argv[2]) if len(sys.argv) > 2 else 3.0
     push("stardust-train", "stardust-train", notebook("train.ipynb", {"HOURS": hours}), gpu=True,
-         sources=[DATASET], kernels=[k for k in mine("stardust-gen-") + mine("stardust-games-") if "COMPLETE" in kaggle("kernels", "status", k)])
+         sources=[DATASET], kernels=[k for k in mine("stardust-gen-") + mine("stardust-games-") + mine("stardust-leela-") if "COMPLETE" in kaggle("kernels", "status", k)])
 else:
     for k in mine("stardust-"):
         print(k, kaggle("kernels", "status", k).strip().split(" has status ")[-1])
