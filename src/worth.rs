@@ -265,6 +265,12 @@ impl Worth {
         1.0 / (1.0 + (-out).exp())
     }
 
+    /// Whether the verdict depends on the position alone (version 3 models:
+    /// one output, no search context), so the search can cache the probability.
+    pub fn context_free(&self) -> bool {
+        !self.decides && self.own.as_ref().is_some_and(|own| own.wc.is_empty())
+    }
+
     /// The verdict from a probability.
     pub fn judge(&self, p: f32) -> Verdict {
         if p >= self.threshold {

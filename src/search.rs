@@ -210,10 +210,11 @@ pub struct Searcher {
     aborted: bool,
     /// Raw evaluations by position hash; see `evaluate`.
     eval_cache: Vec<(u64, Eval)>,
-    /// The search-worthiness model's first-layer sums by position hash, and
-    /// which model filled it: positions recur every iteration, and the first
-    /// layer costs far more than the rest (the context is added afterwards).
-    worth_cache: Vec<(u64, crate::worth::FirstLayer)>,
+    /// The move pruner's probability by position hash (context-free models
+    /// only), and which model filled it: positions recur every iteration. It
+    /// holds only the probability, since a cache of first-layer sums (4 MB)
+    /// pushed the search's own data out of the CPU cache.
+    worth_cache: Vec<(u64, f32)>,
     worth_owner: usize,
     /// The network the cached scores came from (0 for the classic evaluation).
     cache_owner: usize,
@@ -262,7 +263,7 @@ impl Searcher {
             worth_prune_depth: 4,
             worth_counts: [WorthCounts::default(); WORTH_BUCKETS],
             eval_cache: vec![(0, Eval { score: 0, uncertainty: 0 }); EVAL_CACHE],
-            worth_cache: vec![(0, [0.0; crate::worth::MAX_LAYER]); WORTH_CACHE],
+            worth_cache: vec![(0, 0.0); WORTH_CACHE],
             worth_owner: usize::MAX,
             cache_owner: usize::MAX,
             stop: Arc::new(AtomicBool::new(false)),
@@ -627,8 +628,9 @@ impl Searcher {
         use crate::worth::Verdict;
         let Some(w) = self.worth.clone() else { return Verdict::Unsure };
         let slot = board.hash as usize & (WORTH_CACHE - 1);
-        if w.own.is_some() && self.worth_cache[slot].0 == board.hash {
-            return w.decide(&self.worth_cache[slot].1, context);
+        let free = w.context_free();
+        if free && self.worth_cache[slot].0 == board.hash {
+            return w.judge(self.worth_cache[slot].1);
         }
         if let Some(own) = &w.own {
             let known = (0..=ply).rev().find(|&p| self.worth_ready[p]).expect("the root is ready");
@@ -639,7 +641,13 @@ impl Searcher {
                 self.worth_ready[p] = true;
             }
             let first = own.first(&self.worth_acc[ply], board);
-            self.worth_cache[slot] = (board.hash, first);
+            if free {
+                // Only the probability is kept: 12 bytes an entry, so the cache
+                // stays small enough not to push the search's own data out.
+                let p = w.probabilities(&first, context)[0];
+                self.worth_cache[slot] = (board.hash, p);
+                return w.judge(p);
+            }
             return w.decide(&first, context);
         }
         let Evaluator::Nnue(net) = &self.evaluator else { return Verdict::Unsure };
