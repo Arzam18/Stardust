@@ -50,10 +50,17 @@ The model looks at the position after each move and says explore or prune (PAPER
 - [ ] Threat inputs (#14)
 - [ ] Grow the data: a billion positions (#5), without duplicates (#20)
 - [ ] Each new network plays the next round of self-play, so the data keeps getting stronger
-- [ ] Larger input layer (1536 or 2048) once the data supports it
+- [ ] Larger input layer (1536 or 2048) once the data supports it: a 2048-wide network needs several billion positions (the 1024 stopped improving after 4 passes over 211M) and costs roughly 30-40% of the nodes per second
+- [ ] Compute for data: positions come from CPU searches (about 220k per core-hour), so a billion takes about 4,500 core-hours; a university cluster's CPU cores matter more than its GPUs (one GPU trains a billion positions in about a day)
+- [ ] More Lichess-game positions: self-play is about 90% of the data and teaches little about the middlegames Stardust misjudges against Stockfish
 
 ## 3. Search
 
+Against full Stockfish at 60+0.6 (5 games, December 2026), Stardust's search now reaches the same depth (average 25.9 against 25.7, median 23 against 21) and its decisive games were lost in the middlegame at equal depth, so depth must come with Elo, never instead of it.
+
+- [ ] Average depth 30 at 60+0.6 (now about 26): only through changes that pass a 60+0.6 SPRT
+- [ ] Endgames: depth 100 routinely in simple and drawn endings (tablebases, no check extension, drawish scaling, recognising won and drawn endings); now reached in some
+- [ ] Test and merge the search branches: `search/no-check-ext`, `search/drawish-scaling` (stack of 6 changes), `search/tighter-margins` (Kaggle `launch.py match`)
 - [ ] Continuation history at 4 and 6 plies back (now 1 and 2)
 - [ ] Pawn-structure history for quiet move ordering
 - [ ] Threat-aware history (is the moving piece attacked, is the target square attacked)
