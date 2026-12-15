@@ -55,6 +55,8 @@ const L2: usize = 16;
 const L3: usize = 32;
 /// The pairwise product's scale: `(a * b) >> 9` of two values up to 255.
 const QP: f32 = 127.0;
+/// Largest first layer a Nova network may have (per side).
+const NOVA_MAX: usize = 2048;
 /// One bucket: the same as a network without king buckets.
 pub const FLAT: [u8; 32] = [0; 32];
 pub const BUCKETS: usize = 8;
@@ -86,9 +88,32 @@ pub struct Head {
     /// [bucket][L3][2 L2]
     pub w3: Vec<f32>,
     pub b3: Vec<f32>,
+    /// `w3` transposed, [bucket][2 L2][L3], built on loading (not in the file).
+    pub w3t: Vec<f32>,
     /// [bucket][2][L3 + 2 L2]: from L3 and, skipping it, from L2's activations.
     pub w4: Vec<f32>,
     pub b4: Vec<f32>,
+}
+
+impl Head {
+    pub fn new(
+        w2: Vec<i8>,
+        b2: Vec<f32>,
+        w3: Vec<f32>,
+        b3: Vec<f32>,
+        w4: Vec<f32>,
+        b4: Vec<f32>,
+    ) -> Self {
+        let mut w3t = vec![0.0; w3.len()];
+        for b in 0..w3.len() / (L3 * 2 * L2) {
+            for k in 0..L3 {
+                for j in 0..2 * L2 {
+                    w3t[(b * 2 * L2 + j) * L3 + k] = w3[(b * L3 + k) * 2 * L2 + j];
+                }
+            }
+        }
+        Head { w2, b2, w3, b3, w3t, w4, b4 }
+    }
 }
 
 /// Nova's output bucket: the piece-count bucket, plus 8 with a queen on the board.
@@ -218,7 +243,7 @@ impl Network {
             return Err("network file has the wrong length".into());
         }
         let hidden = u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize;
-        if hidden == 0 || hidden > MAX_HIDDEN || hidden % 2 != 0 {
+        if hidden == 0 || hidden > NOVA_MAX || hidden % 16 != 0 {
             return Err("unsupported hidden size".into());
         }
         let kings: [u8; 32] = data[12..44].try_into().unwrap();
@@ -272,7 +297,7 @@ impl Network {
             feature_biases,
             output_weights: Vec::new(),
             output_biases: Vec::new(),
-            head: Some(Box::new(Head { w2, b2, w3, b3, w4, b4 })),
+            head: Some(Box::new(Head::new(w2, b2, w3, b3, w4, b4))),
         })
     }
 
@@ -448,19 +473,28 @@ impl Network {
     fn evaluate_nova(&self, head: &Head, acc: &Accumulator, board: &Board) -> Eval {
         let (h, b) = (self.hidden, nova_bucket(board));
         let half = h / 2;
-        let w2 = &head.w2[b * h * L2..][..h * L2];
-        // L2 as integers: product (0 to 127) times weight, only where the product is not zero.
-        let mut y = [0i32; L2];
+        // Pairwise products, 0 to 127, stm side first: a straight loop that vectorises.
+        let mut prods = [0u8; NOVA_MAX];
         for (i, view) in [board.stm, !board.stm].into_iter().enumerate() {
-            let v = &acc.0[view.idx() * h..][..h];
-            let (lo, hi) = v.split_at(half);
-            for (j, (a, c)) in lo.iter().zip(hi).enumerate() {
-                let p = ((*a).clamp(0, QA as i16) as i32 * (*c).clamp(0, QA as i16) as i32) >> 9;
-                if p != 0 {
-                    let row: &[i8; L2] = w2[(i * half + j) * L2..][..L2].try_into().unwrap();
-                    for k in 0..L2 {
-                        y[k] += p * row[k] as i32;
-                    }
+            let (lo, hi) = acc.0[view.idx() * h..][..h].split_at(half);
+            pair_products(lo, hi, &mut prods[i * half..][..half]);
+        }
+        // L2 as integers, visiting only non-zero products; blocks of 8 zeros are skipped at once.
+        let w2 = &head.w2[b * h * L2..][..h * L2];
+        // First the indices of the non-zero products, without branching on each byte.
+        // Products are at most 127, so adding 0x7F to a byte sets its top bit exactly when it is
+        // not zero, with no carry into the next byte. Blocks of eight zeros cost one test.
+        let mut y = [0i32; L2];
+        for (blk, chunk) in prods[..h].chunks_exact(8).enumerate() {
+            let v = u64::from_le_bytes(chunk.try_into().unwrap());
+            let mut m = v.wrapping_add(0x7F7F_7F7F_7F7F_7F7F) & 0x8080_8080_8080_8080;
+            while m != 0 {
+                let i = blk * 8 + (m.trailing_zeros() / 8) as usize;
+                m &= m - 1;
+                let p = prods[i] as i32;
+                let r: &[i8; L2] = w2[i * L2..][..L2].try_into().unwrap();
+                for k in 0..L2 {
+                    y[k] += p * r[k] as i32;
                 }
             }
         }
@@ -468,25 +502,65 @@ impl Network {
         let mut d = [0f32; 2 * L2];
         let b2 = &head.b2[b * L2..][..L2];
         for k in 0..L2 {
-            let c = (y[k] as f32 / (QP * QB as f32) + b2[k]).clamp(0.0, 1.0);
+            let c = (y[k] as f32 * (1.0 / (QP * QB as f32)) + b2[k]).clamp(0.0, 1.0);
             d[k] = c;
             d[L2 + k] = c * c;
         }
-        let mut z = [0f32; L3];
-        let (w3, b3) = (&head.w3[b * L3 * 2 * L2..][..L3 * 2 * L2], &head.b3[b * L3..][..L3]);
-        for (k, zk) in z.iter_mut().enumerate() {
-            let row = &w3[k * 2 * L2..][..2 * L2];
-            *zk = (row.iter().zip(&d).map(|(w, x)| w * x).sum::<f32>() + b3[k]).clamp(0.0, 1.0);
+        // L3 from the transposed weights: one axpy per input, which vectorises.
+        let mut z: [f32; L3] = head.b3[b * L3..][..L3].try_into().unwrap();
+        let w3t = &head.w3t[b * 2 * L2 * L3..][..2 * L2 * L3];
+        for (rows, xs) in w3t.chunks_exact(4 * L3).zip(d.chunks_exact(4)) {
+            let (r0, r1) = (&rows[..L3], &rows[L3..2 * L3]);
+            let (r2, r3) = (&rows[2 * L3..3 * L3], &rows[3 * L3..]);
+            for k in 0..L3 {
+                z[k] += r0[k] * xs[0] + r1[k] * xs[1] + r2[k] * xs[2] + r3[k] * xs[3];
+            }
         }
+        z.iter_mut().for_each(|v| *v = v.clamp(0.0, 1.0));
         let n = L3 + 2 * L2;
         let out = |o: usize| {
             let row = &head.w4[(b * 2 + o) * n..][..n];
-            let s = row[..L3].iter().zip(&z).map(|(w, x)| w * x).sum::<f32>()
-                + row[L3..].iter().zip(&d).map(|(w, x)| w * x).sum::<f32>()
-                + head.b4[b * 2 + o];
+            let (wz, wd): (&[f32; L3], &[f32; 2 * L2]) =
+                (row[..L3].try_into().unwrap(), row[L3..].try_into().unwrap());
+            let mut lanes = [0f32; 8];
+            for i in 0..L3 {
+                lanes[i % 8] += wz[i] * z[i];
+            }
+            for i in 0..2 * L2 {
+                lanes[i % 8] += wd[i] * d[i];
+            }
+            let s = lanes.iter().sum::<f32>() + head.b4[b * 2 + o];
             (s * SCALE as f32).round() as i32
         };
         Eval { score: out(0).clamp(-MAX_EVAL, MAX_EVAL), uncertainty: out(1).clamp(0, 400) }
+    }
+}
+
+/// Nova's pairwise products: clamp both to 0..=QA, multiply, shift down to 0..=127.
+#[inline]
+fn pair_products(lo: &[i16], hi: &[i16], out: &mut [u8]) {
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: NEON is always present on aarch64; all three slices have the same length, a
+    // multiple of 16 (hidden sizes are multiples of 32), and every access stays within it.
+    unsafe {
+        use std::arch::aarch64::*;
+        debug_assert!(lo.len() == hi.len() && out.len() == lo.len() && lo.len() % 16 == 0);
+        let (zero, top) = (vdupq_n_s16(0), vdupq_n_s16(QA as i16));
+        for j in (0..lo.len()).step_by(16) {
+            let f = |p: *const i16| {
+                vreinterpretq_u16_s16(vminq_s16(vmaxq_s16(vld1q_s16(p), zero), top))
+            };
+            let p0 = vmulq_u16(f(lo.as_ptr().add(j)), f(hi.as_ptr().add(j)));
+            let p1 = vmulq_u16(f(lo.as_ptr().add(j + 8)), f(hi.as_ptr().add(j + 8)));
+            // A narrowing shift goes at most 8, so take the high byte, then halve it.
+            let packed = vshrq_n_u8::<1>(vcombine_u8(vshrn_n_u16::<8>(p0), vshrn_n_u16::<8>(p1)));
+            vst1q_u8(out.as_mut_ptr().add(j), packed);
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    for ((p, a), c) in out.iter_mut().zip(lo).zip(hi) {
+        let (a, c) = ((*a).clamp(0, QA as i16) as u16, (*c).clamp(0, QA as i16) as u16);
+        *p = (a.wrapping_mul(c) >> 9) as u8;
     }
 }
 
@@ -554,14 +628,15 @@ mod tests {
             (0..n).map(|_| rng.below(2000) as f32 / 1000.0 - 1.0).collect()
         };
         let nb = NOVA_BUCKETS;
-        let head = Head {
-            w2: f(nb * h * L2).iter().map(|x| (x * 100.0) as i8).collect(),
-            b2: f(nb * L2),
-            w3: f(nb * L3 * 2 * L2),
-            b3: f(nb * L3),
-            w4: f(nb * 2 * (L3 + 2 * L2)),
-            b4: f(nb * 2),
-        };
+        let w2 = f(nb * h * L2).iter().map(|x| (x * 100.0) as i8).collect();
+        let head = Head::new(
+            w2,
+            f(nb * L2),
+            f(nb * L3 * 2 * L2),
+            f(nb * L3),
+            f(nb * 2 * (L3 + 2 * L2)),
+            f(nb * 2),
+        );
         Network {
             hidden: h,
             kings: NOVA_KINGS,
@@ -644,5 +719,29 @@ mod tests {
                 assert_eq!(acc, net.refresh(&board));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod speed {
+    use super::*;
+
+    /// NOVA=path cargo test --release nova_speed -- --ignored --nocapture (any network file)
+    #[test]
+    #[ignore]
+    fn nova_speed() {
+        let path = std::env::var("NOVA").expect("NOVA=path to a Nova network");
+        let net = Network::load(&path).unwrap();
+        let board =
+            Board::from_fen("r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/2PBPN2/PP1N1PPP/R2QK2R w KQ - 0 8")
+                .unwrap();
+        let acc = net.refresh(&board);
+        let t = std::time::Instant::now();
+        let mut s = 0i64;
+        let iters: usize = std::env::var("ITERS").map(|v| v.parse().unwrap()).unwrap_or(1_000_000);
+        for _ in 0..iters {
+            s += net.evaluate(std::hint::black_box(&acc), &board).score as i64;
+        }
+        println!("{:.1} ns per evaluation ({s})", t.elapsed().as_nanos() as f64 / iters as f64);
     }
 }
