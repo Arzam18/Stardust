@@ -203,6 +203,7 @@ function drawSquares() {
   const map = shown();
   const pre = atEnd() ? premoves : [];
   const played = gradeAt(h, h.at - 1);
+  $('board').classList.toggle('premoving', selected !== null && canPremove());
   const targets = selected === null || !map.has(selected) ? [] : canPremove() ? reach(map, selected) : legalNow().filter(m => index(m) === selected).map(m => index(m.slice(2)));
   const turn = currentFen().split(' ')[1];
   const inCheck = /[+#]$/.test(h.sans[h.at - 1] ?? '');
@@ -653,7 +654,9 @@ async function refresh(mine) {
   if (mine !== token) return false;
   state = s;
   view = s.fens.length - 1;
-  selected = drag ? drag.from : null;
+  // Keep the piece you picked while the opponent moved, if it is still yours.
+  const pick = drag ? drag.from : selected;
+  selected = pick !== null && shown().get(pick)?.[0] === game.color ? pick : null;
   if (s.status !== 'playing' && !game.result) {
     const text = { stalemate: 'Draw by stalemate', material: 'Draw by insufficient material', fifty: 'Draw by the fifty-move rule', repetition: 'Draw by repetition' }[s.status];
     if (text) game.result = { score: '1/2-1/2', text };

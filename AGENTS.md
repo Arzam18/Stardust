@@ -49,8 +49,8 @@ Older networks live in `nets/archive/` for comparison. Side experiments (root cu
 | `src/server.rs`, `play.rs`, `game.rs`, `clock.rs` | The local web server, and engine calls shared by the server and the browser build. |
 | `src/main.rs` | CLI subcommands. Any unknown command prints the full list. |
 | `nets/` | Built-in models, compiled into the binary with `include_bytes!` and `include_str!`: `stardust.nnue`, `stardust.prune`. |
-| `web/` | The static website (plain JS modules, no bundler). `web/stardust.wasm` is the browser engine and **is committed**. |
-| `wasm/` | A separate crate that builds `web/stardust.wasm` without the `syzygy` feature. |
+| `web/` | The static website (plain JS modules, no bundler). `web/stardust.wasm` is the browser engine (the rules and search, ~200 KB) and `web/stardust.nnue.gz` its network, loaded separately so the board works while it downloads; both **are committed**. |
+| `wasm/` | A separate crate that builds `web/stardust.wasm` without the `syzygy` feature; `build.sh` also writes `web/stardust.nnue.gz`. |
 | `scripts/`, `TRAINING.md` | `quick.sh`: the standard strength check (all cores, 60+0.6 by default, SPRT; `SF=3190` plays Stockfish's Elo setting). `tune.sh` retunes the 41 search settings. Training runs on Kaggle only (TRAINING.md). |
 | `kaggle/` | Notebooks for free cloud compute, started with `launch.py` (`gen`, `games`, `worth`, `harvest`, `worth-round`, `worth-train`, `train`, `status`): `generate.ipynb` (self-play data), `games.ipynb` (Lichess human games scored by Stardust), `worth.ipynb`, `worth-round.ipynb` and `worth-train.ipynb` (search-worthiness labels, rounds and training), `train.ipynb` and `train_gpu.py` (the PyTorch trainer: king buckets with a shared factor, `--init` warm start, shuffled streaming for data larger than half the RAM). |
 | `tests/`, `.github/` | `perft.rs` checks move generation against published counts; `search.rs` holds search sanity tests. CI (`ci.yml`) runs on every push and pull request: fmt, clippy, tests, the wasm build, and an engine job (perft, a UCI game on a clock, bench, Python and notebooks parse). Both jobs must pass before a pull request merges; main cannot be force-pushed or deleted. `release.yml` builds Windows, Linux (AVX2 and x86-64-v2) and macOS binaries and publishes on a `v*` tag. |
@@ -65,7 +65,7 @@ cargo test --release                  # unit, perft and search tests
 cargo fmt                             # rustfmt.toml sets use_small_heuristics = "Max"
 cargo run --release -- serve          # website with Arena at http://localhost:8080
 ./target/release/stardust bench       # fixed search benchmark
-./wasm/build.sh                       # rebuild web/stardust.wasm (needs: rustup target add wasm32-unknown-unknown)
+./wasm/build.sh                       # rebuild web/stardust.wasm and web/stardust.nnue.gz (needs: rustup target add wasm32-unknown-unknown)
 ```
 
 ## How to judge a change
@@ -129,4 +129,3 @@ The issue tracker on GitHub lists open work with what "done" means. The main thr
 - **Data:** toward a billion positions from self-play and Stardust-scored Lichess games (issue #5).
 - **Time management** for long games (issue #2).
 - **Anchored rating** against CCRL-rated engines (issue #13) before announcing improvements.
-- **Live site:** it still runs an older `web/stardust.wasm`; rebuild only with the author's yes.

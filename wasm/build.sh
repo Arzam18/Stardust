@@ -6,3 +6,6 @@ cd "$(dirname "$0")"
 RUSTFLAGS="-C target-feature=+simd128 -C link-arg=-zstack-size=8388608 -C strip=symbols --remap-path-prefix=$HOME=" \
     cargo build --release --locked --target wasm32-unknown-unknown --target-dir ../target/wasm
 cp ../target/wasm/wasm32-unknown-unknown/release/stardust_wasm.wasm ../web/stardust.wasm
+# The network ships on its own, gzipped, so the page can play by the rules
+# while it downloads.
+gzip -9 -n -c ../nets/stardust.nnue > ../web/stardust.nnue.gz

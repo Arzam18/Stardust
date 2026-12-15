@@ -25,6 +25,11 @@ pub fn answer(question: &str, body: &str, engine: &Mutex<Searcher>) -> Result<St
     })
 }
 
+/// Answers `state`, which needs only the rules, not the network.
+pub fn state(body: &str) -> Result<String, String> {
+    Ok(Game::parse(body)?.state())
+}
+
 /// An error as JSON.
 pub fn error(message: &str) -> String {
     format!("{{\"error\":{}}}", quote(message))
