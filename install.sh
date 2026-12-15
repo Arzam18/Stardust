@@ -1,9 +1,11 @@
 #!/bin/sh
-# Installs the Stardust chess engine from its GitHub releases.
+# Installs the Stardust chess engines from their GitHub releases: stardust
+# (hand-written pruning) and starwanderer (with the learned move pruner, experimental).
 #
 #   curl -fsSL https://raw.githubusercontent.com/farilyaz/Stardust/main/install.sh | sh
 #
 # Settings, as environment variables (for `curl ... | sh`, put them before `sh`):
+#   STARDUST_ENGINES       which engines to install (default: "stardust starwanderer")
 #   STARDUST_VERSION       a release tag such as v1.0.0 (default: the latest release)
 #   STARDUST_INSTALL_DIR   where the binary goes (default: ~/.local/bin)
 #   STARDUST_TARGET        a build name such as linux-x86-64 (default: detected)
@@ -13,7 +15,8 @@
 # On Windows, download the .zip for your CPU from the releases page instead.
 set -eu
 
-NAME=stardust             # the binary's name
+NAME=stardust             # the main engine's name; release files are named after it
+ENGINES=${STARDUST_ENGINES:-stardust starwanderer}
 REPO=farilyaz/Stardust    # the GitHub repository that publishes releases
 VERSION=${STARDUST_VERSION:-latest}
 DIR=${STARDUST_INSTALL_DIR:-$HOME/.local/bin}
@@ -68,7 +71,7 @@ fi
 
 base=${STARDUST_DOWNLOAD_URL:-https://github.com/$REPO/releases/download/$VERSION}
 asset="$NAME-$VERSION-$TARGET"
-say "Installing $NAME $VERSION ($TARGET) into $DIR"
+say "Installing $ENGINES $VERSION ($TARGET) into $DIR"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
@@ -84,7 +87,7 @@ fi
 
 if [ "$DRY" = 1 ]; then
   say "dry run: would download $base/$file"
-  say "dry run: would install $DIR/$NAME"
+  for e in $ENGINES; do say "dry run: would install $DIR/$e"; done
   exit 0
 fi
 
@@ -104,23 +107,35 @@ else
   say "warning: release $VERSION has no SHA256SUMS; skipping the checksum check"
 fi
 
+mkdir -p "$DIR"
+installed=""
 case "$file" in
   *.tar.gz)
     tar -xzf "$tmp/$file" -C "$tmp"
-    bin="$tmp/$asset/$NAME" ;;
-  *) bin="$tmp/$file" ;;
+    src="$tmp/$asset" ;;
+  *)
+    # Only stardust was published as a bare binary.
+    mkdir "$tmp/bare"
+    mv "$tmp/$file" "$tmp/bare/$NAME"
+    src="$tmp/bare" ;;
 esac
-[ -f "$bin" ] || die "$NAME not found in $file"
+for e in $ENGINES; do
+  if [ ! -f "$src/$e" ]; then
+    say "warning: release $VERSION has no $e; skipping it"
+    continue
+  fi
+  chmod +x "$src/$e"
+  mv -f "$src/$e" "$DIR/$e"
+  # A file downloaded by a browser is quarantined on macOS; curl downloads are not, but clear it anyway.
+  [ "$(uname -s)" = Darwin ] && xattr -d com.apple.quarantine "$DIR/$e" 2>/dev/null || true
+  say "Installed $DIR/$e"
+  installed="$installed $e"
+done
+[ -n "$installed" ] || die "nothing installed: none of ($ENGINES) is in $file"
 
-mkdir -p "$DIR"
-chmod +x "$bin"
-mv -f "$bin" "$DIR/$NAME"
-# A file downloaded by a browser is quarantined on macOS; curl downloads are not, but clear it anyway.
-[ "$(uname -s)" = Darwin ] && xattr -d com.apple.quarantine "$DIR/$NAME" 2>/dev/null || true
-
-say "Installed $DIR/$NAME"
 case ":$PATH:" in
   *":$DIR:"*) ;;
-  *) say "Note: $DIR is not on your PATH. Add it, or run $DIR/$NAME directly." ;;
+  *) say "Note: $DIR is not on your PATH. Add it, or run the engines from there directly." ;;
 esac
-say "Add it to a chess GUI as a UCI engine, or try: $NAME bench"
+set -- $installed
+say "Add them to a chess GUI as UCI engines, or try: $1 bench"
