@@ -90,10 +90,10 @@ The model improves in **rounds** of about two hours, each judged against the las
    `launch.py worth-round N`). It labels for another half hour itself, trains on its
    own move labels and every finished harvest and earlier round (at most 30
    million, 15 minutes, starting from the champion), checks each version's nodes and agreement with a
-   deeper search at depth 13 on 40 positions, one version per core (`stardust depth-check --mode 5`,
+   deeper search at depth 13 on 40 positions, one version per core (`stardust depth-check --mode 6`,
    which also prints plain search one ply less as the bar to beat), screens the
    threshold versions against no model at 10+0.1, then plays the best at 60+0.6
-   against round N-1's champion and against no model, with `WorthMode=5`.
+   against round N-1's champion and against no model, with `WorthMode=6` (StarWanderer: the model instead of the hand-written move pruning; rounds up to 7 used mode 5).
    `results.txt` has the results; `best.worth` is the champion after the round.
 
 ```bash

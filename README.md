@@ -19,7 +19,7 @@ One codebase builds two engines, so the project is never locked into one style o
 | Engine | Pruning | For |
 |:---|:---|:---|
 | **Stardust** (`stardust`) | hand-written rules, tuned by self-play | speed: bullet, blitz, rating lists. The dependable one. |
-| **StarWanderer** (`starwanderer`) | the hand-written rules **plus a learned move pruner** | the research engine. Experimental: so far it is weaker than Stardust. |
+| **StarWanderer** (`starwanderer`) | **a learned move pruner instead of** the hand-written move pruning | the research engine. Experimental: so far it is weaker than Stardust. |
 
 Both use **the evaluator**, a neural network (NNUE, 1024 neurons per side) that scores each position and estimates its own error. StarWanderer adds **the search-worthiness network**, the move pruner: it looks at the position after each candidate move and answers yes or no, is this move worth exploring? Moves it rejects are not searched at all; moves it keeps, including sacrifices the evaluator scores badly, get the full search. It learns from what a depth-16 search says about every legal move ([paper](PAPER.md)). If the experiment fails, Stardust is unaffected.
 
@@ -33,7 +33,7 @@ The evaluator learns from Stardust's own games, from human games on Lichess scor
 
 One thread each, December 2026. Stockfish's `UCI_Elo` setting is a rough yardstick, not a rating list, so this puts Stardust somewhere above 3190 on that scale. Version 1.0.0 has been submitted to CCRL for an official rating.
 
-The search-worthiness network is still being trained: it is not built into the release yet, and loads with the UCI options `WorthFile` and `WorthMode=5`. New versions are trained and tested against each other every few hours ([TRAINING.md](TRAINING.md)).
+The search-worthiness network is still being trained: it is not built into the release yet, and is used by StarWanderer (`WorthMode=6`, the model instead of the hand-written move pruning). New versions are trained and tested against each other every few hours ([TRAINING.md](TRAINING.md)).
 
 ## Install
 
@@ -64,7 +64,7 @@ Add `RUSTFLAGS="-C target-cpu=native"` in front for a faster build tuned to your
 
 Check it works with `stardust bench` or `starwanderer bench`, which print the node count and speed.
 
-Both engines build from the same source: `cargo build --release` makes `target/release/stardust` and `target/release/starwanderer`, and `cargo install` installs both. StarWanderer takes the same commands and options; `setoption name WorthFile value none` turns its pruner off, which makes it play exactly like Stardust.
+Both engines build from the same source: `cargo build --release` makes `target/release/stardust` and `target/release/starwanderer`, and `cargo install` installs both. StarWanderer takes the same commands and options; `setoption name WorthMode value 0` makes it play exactly like Stardust (hand-written pruning, no model).
 
 ## Use it
 

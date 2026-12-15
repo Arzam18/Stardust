@@ -1,10 +1,12 @@
 //! Which engine this binary is. Both share all the code:
 //!
-//! - **Stardust** (`stardust`): hand-written pruning only. Fast and dependable,
-//!   the one for bullet and for rating lists.
-//! - **StarWanderer** (`starwanderer`): the same engine with the learned move
-//!   pruner built in and on (`WorthMode` 5), the research variant. If the
-//!   experiment fails, Stardust is unaffected.
+//! - **Stardust** (`stardust`): hand-written pruning only, never the learned
+//!   move pruner. Fast and dependable, the one for bullet and for rating lists.
+//! - **StarWanderer** (`starwanderer`): the learned move pruner only (`WorthMode`
+//!   6): the hand-written move pruning (move count, futility, history and
+//!   exchange pruning) is off and the model alone decides which moves are
+//!   searched. The research variant. If the experiment fails, Stardust is
+//!   unaffected.
 use crate::search::Searcher;
 use crate::worth::Worth;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -44,7 +46,7 @@ pub fn builtin_pruner() -> Arc<Worth> {
 /// The `WorthMode` a fresh search starts with.
 pub fn default_worth_mode() -> u8 {
     if is_wanderer() {
-        5
+        6
     } else {
         0
     }
