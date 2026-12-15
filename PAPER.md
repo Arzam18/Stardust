@@ -95,7 +95,7 @@ The evaluator is an NNUE. Its inputs are the 768 piece-square features (6 piece 
 | File size | 12,650,604 bytes |
 | Training data | Stardust self-play, and Lichess games scored by Stardust's search |
 
-*Table 3. The evaluator. Every training score comes from Stardust's own search; no other engine's evaluations are used.*
+*Table 3. The evaluator. Every training score in these results comes from Stardust's own search. From December 2026 later networks also train on Leela Chess Zero's public data with Leela's evaluations (Section 9).*
 
 ### 3.2 The move pruner
 
@@ -434,6 +434,7 @@ Three directions follow.
 - **The depth-check yardstick favours the unmodified search** (Section 6.3). It is used with random-cut and shallower-search references and only to screen; games decide.
 - **Correlated labels.** Labels from one position share a parent, and positions from one game share a history. Training holds out 5% of labels at random rather than whole games, so the held-out loss is optimistic.
 - **Labels depend on the search that made them.** They describe the engine with no pruner. Once the pruner changes the search, the positions it visits change too.
+- **Data sources change.** Every network in this paper learned only from Stardust's own scores, about 211 million positions. Later networks also train on Leela Chess Zero's public data with Leela's evaluations, so results after December 2026 no longer measure what Stardust can learn from its own search alone.
 - **Hardware.** Local results are from one Apple M2, one core at a time; Kaggle results from 4-core cloud CPUs. Elo differences from different machines and builds cannot be added.
 
 ## 10. Conclusion

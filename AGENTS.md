@@ -20,7 +20,7 @@ Stardust is a chess engine written from scratch in Rust by one author, released 
 
    Tools: `stardust worth-eval` prints a position's probabilities; `stardust depth-check --worth M --mode N` measures nodes and agreement with a deeper search, with the one-ply-less reference; `stardust compare-nets` compares two evaluators; `scripts/worth-small.sh` trains a gauge model on one core. In Stardust it is loaded with UCI `WorthFile` and `WorthMode`; StarWanderer has one built in.
 
-**Training data:** every position is scored by Stardust itself: self-play games, and Lichess human games searched by Stardust (`score-games`, `kaggle/games.ipynb`). **No other engine's evaluations are used** (not Stockfish's, not Leela's, not the Lichess evaluation database). The short-term goal is a billion positions.
+**Training data:** every position is scored by Stardust itself: self-play games, and Lichess human games searched by Stardust (`score-games`, `kaggle/games.ipynb`). From December 2026 the user chose to also train on **Leela Chess Zero's public training data with Leela's evaluations** (as Stockfish does), to reach billions of positions. Stockfish's evaluations and the Lichess evaluation database are still never used. The goal is a few billion positions for the 1024 network, which stays at 1024 until the data supports more.
 
 Older networks live in `nets/archive/` for comparison. Side experiments (root culling, probability depth, layer-stack networks, position volatility, the reduction controller, the old per-move ranker with hand-made features) were removed; don't revive them. The move pruner is a different design: it reads the position, learns from depth-16 move labels and never adds depth. Everything in the repository serves playing strength.
 
@@ -77,7 +77,7 @@ Playing strength is the only measure that counts.
   - `stardust match` compares settings or networks inside one binary; `stardust versus --a X --b Y` plays any two UCI programs (`--tc 60+0.6` or `--movetime`). Setting `--elo0` and `--elo1` equal plays every game instead of stopping early.
 - **Other numbers don't prove anything.** Faster nodes per second, deeper reported depth, or a lower held-out training loss can all come with an Elo *loss*. Several pruning models with better held-out loss made the engine weaker. See PAPER.md.
 - **Calibrating against Stockfish:** `UCI_LimitStrength=true,UCI_Elo=3190` at 60+0.6, never in fast games. Full strength is the next yardstick. Stockfish's Elo setting is rough; an anchored gauntlet against CCRL-rated engines is the citable number (issue #13).
-- **Never train on another engine's evaluations.** Stockfish is only an opponent. Lichess games are used only for their moves and results; every score comes from Stardust's own search.
+- **Evaluations from Stardust or Leela only.** Leela's public training data may be used with its own evaluations; never Stockfish's evaluations (Stockfish is only an opponent). Lichess games are used only for their moves and results.
 - **Only replace a model in `nets/` after a match win.** That covers the network, the search-worthiness model and the pruning weights. Keep the old file in git history.
 
 ## Constraints and preferences

@@ -12,7 +12,7 @@ training runs. Run the examples from the repository root.
 
 ## Data rule
 
-Every score Stardust learns from comes from Stardust's own search. No other engine's evaluations are used. Lichess games supply only positions and results; Stardust scores each position itself (`score-games`).
+Training data has three sources: Stardust's self-play, Lichess games scored by Stardust's own search (`score-games`; Lichess supplies only positions and results), and, from December 2026, Leela Chess Zero's public training data with Leela's own evaluations, the data Stockfish's networks are trained on. Leela data is far larger and more varied than anything Stardust can generate on free compute. Stockfish's evaluations are never used.
 
 ## Score Lichess games
 

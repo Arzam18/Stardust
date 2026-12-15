@@ -23,7 +23,7 @@ One codebase builds two engines, so the project is never locked into one style o
 
 Both use **the evaluator**, a neural network (NNUE, 1024 neurons per side) that scores each position and estimates its own error. StarWanderer adds **the search-worthiness network**, the move pruner: it looks at the position after each candidate move and answers yes or no, is this move worth exploring? Moves it rejects are not searched at all; moves it keeps, including sacrifices the evaluator scores badly, get the full search. It learns from what a depth-16 search says about every legal move ([paper](PAPER.md)). If the experiment fails, Stardust is unaffected.
 
-Every training position is scored by Stardust itself, from its own games and from human games on Lichess. No other engine's evaluations are used.
+The evaluator learns from Stardust's own games, from human games on Lichess scored by Stardust, and (from December 2026) from Leela Chess Zero's public training data with Leela's evaluations, as Stockfish's networks do. Stockfish's evaluations are never used.
 
 ## Strength
 
