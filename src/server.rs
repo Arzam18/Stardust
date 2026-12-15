@@ -137,6 +137,8 @@ fn route(method: &str, path: &str, body: &str, engine: &Engine) -> Response {
         ("GET", "/stockfish.png") => ok("image/png", &include_bytes!("../web/stockfish.png")[..]),
         ("GET", "/reckless.png") => ok("image/png", &include_bytes!("../web/reckless.png")[..]),
         ("GET", "/lc0.png") => ok("image/png", &include_bytes!("../web/lc0.png")[..]),
+        ("GET", "/viridithas.png") => ok("image/png", &include_bytes!("../web/viridithas.png")[..]),
+        ("GET", "/stormphrax.png") => ok("image/png", &include_bytes!("../web/stormphrax.png")[..]),
         ("GET", "/logo.png") => ok("image/png", &include_bytes!("../web/logo.png")[..]),
         ("GET", "/galaxy.gif") => ok("image/gif", &include_bytes!("../web/galaxy.gif")[..]),
         ("GET", "/avatar.png") => ok("image/png", &include_bytes!("../web/avatar.png")[..]),
