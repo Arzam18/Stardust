@@ -26,7 +26,7 @@ time used, epochs go on until it runs out, and a checkpoint is also saved every
 half hour. Data without game results (Stockfish scores from Lichess, say) wants
 --result-weight 0, so the score alone is the target.
 """
-import argparse
+import argparse, glob
 import math
 import os
 import struct
@@ -411,7 +411,7 @@ class Uploader:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--data", required=True, help="binary files, separated by commas")
+    ap.add_argument("--data", default="", help="binary files, separated by commas (or --watch)")
     ap.add_argument("--out", default="stardust.nnue")
     ap.add_argument("--hidden", type=int, default=512)
     ap.add_argument("--layers", default="", help="hidden layer sizes after the accumulator, e.g. 16,32 (format v4)")
@@ -431,7 +431,20 @@ def main():
     ap.add_argument("--arch", choices=["v3", "nova"], default="v3",
                     help="nova: the SDNNUE05 network of ARCHITECTURE.md")
     ap.add_argument("--init", default="", help="network to start from, e.g. nets/stardust.nnue")
+    ap.add_argument("--watch", default="",
+                    help="a glob of .bin shards that grows while training (converters adding to it); "
+                         "each epoch samples --epoch-positions from every shard finished so far")
+    ap.add_argument("--epoch-positions", type=int, default=100_000_000)
+    ap.add_argument("--threads", type=int, default=0, help="CPU threads for PyTorch (0: its default)")
     args = ap.parse_args()
+    if args.threads:
+        torch.set_num_threads(args.threads)
+    if args.watch:
+        while not glob.glob(args.watch):
+            print(f"waiting for the first shard of {args.watch}", flush=True)
+            time.sleep(30)
+        args.data = sorted(glob.glob(args.watch))[0]
+        args.stream = True
     # A warm start only needs to adjust a trained network; a full rate undoes it.
     args.lr = args.lr or (0.0003 if args.init else 0.001)
     global RESULT_WEIGHT, NOVA
@@ -455,7 +468,31 @@ def main():
     held = min(HELD_OUT, total // 40 + 1)
     test = torch.from_numpy(np.array(parts[0][:held])).to(dev)
     parts[0] = parts[0][held:]
-    if args.stream:
+    if args.watch:
+        # Shards keep arriving: each epoch maps any new ones and samples chunks from all of them.
+        first_path = args.data
+        maps = {first_path: parts[0]}
+        count = total - held
+
+        def batches():
+            nonlocal count
+            for path in sorted(glob.glob(args.watch)):
+                if path not in maps:
+                    n = os.path.getsize(path) // RECORD
+                    maps[path] = np.memmap(path, dtype=np.uint8, mode="r", shape=(n, RECORD))
+            chunks = [(p, i) for p in maps.values() for i in range(0, len(p), STREAM_CHUNK)]
+            count = sum(len(p) for p in maps.values())
+            print(f"{len(maps)} shards, {count:,} positions so far", flush=True)
+            order = torch.randperm(len(chunks))[: max(1, args.epoch_positions // STREAM_CHUNK)].tolist()
+            for g in range(0, len(order), STREAM_MIX):
+                group = [chunks[k] for k in order[g : g + STREAM_MIX]]
+                block = torch.from_numpy(np.concatenate([np.array(p[i : i + STREAM_CHUNK]) for p, i in group]))
+                block = block[torch.randperm(len(block))]
+                for i in range(0, len(block), args.batch):
+                    yield block[i : i + args.batch].to(dev)
+
+        where = "disk, growing shards"
+    elif args.stream:
         # Small chunks from all over the data, shuffled together: near a full shuffle.
         chunks = [(p, i) for p in parts for i in range(0, len(p), STREAM_CHUNK)]
         count = total - held

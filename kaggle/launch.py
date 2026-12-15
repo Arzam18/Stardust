@@ -4,6 +4,7 @@
     python3 kaggle/launch.py gen    SEED...      # start one self-play notebook per seed (CPU)
     python3 kaggle/launch.py games  SEED...      # score a month of Lichess games with Stardust (CPU)
     python3 kaggle/launch.py leela N REPO FILE   # convert one Leela-scored binpack from Hugging Face (CPU)
+    python3 kaggle/launch.py nova [HOURS]        # train Nova on Leela months, converting as it goes (GPU)
     python3 kaggle/launch.py tune                # retune the 41 search settings (CPU)
     python3 kaggle/launch.py worth  [SEED...]    # move-pruner labels: every legal move judged by a depth-16 search (CPU)
     python3 kaggle/launch.py harvest [SEED...]   # the same, named stardust-harvest-SEED: only these feed rounds
@@ -118,6 +119,9 @@ elif what == "leela":
     n, repo, file = int(sys.argv[2]), sys.argv[3], sys.argv[4]
     push(f"stardust-leela-{n}", f"stardust-leela-{n}",
          notebook("leela.ipynb", {"N": n, "REPO": repo, "FILE": file}), gpu=False)
+elif what == "nova":
+    hours = float(sys.argv[2]) if len(sys.argv) > 2 else 8.5
+    push("stardust-nova-train", "stardust-nova-train", notebook("nova.ipynb", {"HOURS": hours}), gpu=True)
 elif what == "tune":
     push("stardust-tune", "stardust-tune", notebook("tune.ipynb", {}), gpu=False)
 elif what == "worth":
