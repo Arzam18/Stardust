@@ -1,11 +1,13 @@
 # Builds the engine for every platform. A run started by hand only keeps the
 # files as artifacts; pushing a tag like v1.0.0 also publishes a release.
 #
+# The crate builds two engines: stardust (hand-written pruning) and starwanderer
+# (the same engine with the learned move pruner built in, experimental).
 # Each target is published three ways:
-#   stardust-<tag>-<target>.tar.gz / .zip   the binary as `stardust`, README, LICENSE
+#   stardust-<tag>-<target>.tar.gz / .zip   both engines, README, LICENSE
 #                                           (what install.sh and Homebrew-style installers fetch)
-#   stardust-<tag>-<target>[.exe]           the bare binary (what rating lists download)
-#   stardust-<tag>-<os>.zip                 every Windows or Linux build in one folder
+#   stardust-<tag>-<target>[.exe]           the bare stardust binary (what rating lists download)
+#   stardust-<tag>-<os>.zip                 every bare Windows or Linux stardust build in one folder
 # plus SHA256SUMS covering all of them.
 name: Release
 on:
@@ -15,8 +17,10 @@ on:
 permissions:
   contents: write
 env:
-  # The engine's name in file names; Cargo builds target/release/$BIN.
+  # The engines' names; Cargo builds target/release/$BIN and $BIN2.
+  # $BIN also names every release file.
   BIN: stardust
+  BIN2: starwanderer
 jobs:
   build:
     strategy:
@@ -42,7 +46,9 @@ jobs:
         run: |
           if [ -n "${{ matrix.target }}" ]; then
             cargo build --release --locked --target ${{ matrix.target }}
-            cp "target/${{ matrix.target }}/release/$BIN${{ matrix.exe }}" "target/release/$BIN${{ matrix.exe }}"
+            for b in $BIN $BIN2; do
+              cp "target/${{ matrix.target }}/release/$b${{ matrix.exe }}" "target/release/$b${{ matrix.exe }}"
+            done
           else
             cargo build --release --locked
           fi
@@ -51,16 +57,19 @@ jobs:
       - name: Check it plays
         shell: bash
         run: |
-          exe="target/release/$BIN${{ matrix.exe }}"
+          run=""
           # An Intel Mac build runs here only under Rosetta.
           if [ "${{ matrix.name }}" = macos-x86-64 ]; then
             if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
               echo "::warning::Rosetta is not installed on this runner; the Intel build was not run"
               exit 0
             fi
-            exe="arch -x86_64 $exe"
+            run="arch -x86_64"
           fi
-          printf 'uci\nisready\ngo depth 8\nquit\n' | $exe | grep bestmove
+          for b in $BIN $BIN2; do
+            printf 'uci\nisready\ngo depth 8\nquit\n' | $run "target/release/$b${{ matrix.exe }}" | tee play.log | grep bestmove
+            grep '^id name' play.log
+          done
       - name: Package
         shell: bash
         run: |
@@ -68,7 +77,7 @@ jobs:
           d="$BIN-$v-${{ matrix.name }}"
           mkdir -p out "$d"
           cp "target/release/$BIN${{ matrix.exe }}" "out/$d${{ matrix.exe }}"
-          cp "target/release/$BIN${{ matrix.exe }}" "$d/"
+          cp "target/release/$BIN${{ matrix.exe }}" "target/release/$BIN2${{ matrix.exe }}" "$d/"
           sed "s/VERSION/$v/g" dist/README.txt > "$d/README.txt"
           cp LICENSE "$d/LICENSE.txt"
           if [ -n "${{ matrix.exe }}" ]; then

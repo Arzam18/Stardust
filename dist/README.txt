@@ -17,11 +17,18 @@ Which file to use
   macos-arm64           Apple silicon Macs
   macos-x86-64          Intel Macs
 
+Two engines come from the same code:
+  stardust       hand-written pruning; fast, the one for bullet and rating lists
+  starwanderer   the same engine with the learned move pruner built in
+                 (experimental, currently weaker)
+The per-platform archives (stardust-VERSION-<platform>.tar.gz or .zip) hold
+both; the bare files and the windows/linux zips hold stardust only.
+
 Each file is a single executable with the network built in: no other files
 are needed. Load it in any UCI GUI (Arena, Cute Chess, Banksia, Fritz, ...).
 Checksums for every file are in SHA256SUMS on the release page.
 
-On Linux or macOS, one command installs the right build:
+On Linux or macOS, one command installs both engines, built for your CPU:
   curl -fsSL https://raw.githubusercontent.com/farilyaz/Stardust/main/install.sh | sh
 
 UCI options
