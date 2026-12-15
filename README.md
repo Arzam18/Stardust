@@ -31,7 +31,58 @@ One thread each, December 2026. Stockfish's `UCI_Elo` setting is a rough yardsti
 
 The search-worthiness network is still being trained: it is not built into the release yet, and loads with the UCI options `WorthFile` and `WorthMode=5`. New versions are trained and tested against each other every few hours ([TRAINING.md](TRAINING.md)).
 
-## Run it
+## Install
+
+Stardust is a single executable with its network built in: no other files are needed.
+
+**Linux and macOS**, the right build for your CPU into `~/.local/bin`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/farilyaz/Stardust/main/install.sh | sh
+```
+
+Set `STARDUST_VERSION=v1.0.0` or `STARDUST_INSTALL_DIR=/usr/local/bin` before `sh` to change what goes where. The script checks the download against the release's `SHA256SUMS`.
+
+**Cargo**, from source with [Rust](https://rustup.rs) 1.95 or newer:
+
+```bash
+cargo install --locked --git https://github.com/farilyaz/Stardust
+```
+
+Add `RUSTFLAGS="-C target-cpu=native"` in front for a faster build tuned to your CPU.
+
+**Windows**, or by hand: download the archive for your platform from [Releases](https://github.com/farilyaz/Stardust/releases/latest). On x86-64, pick the `avx2` build if your CPU has AVX2 (most from 2015 on).
+
+Check it works with `stardust bench`, which prints the node count and speed.
+
+## Use it
+
+Stardust speaks [UCI](https://backscattering.de/chess/uci/), so any chess GUI or program can drive it. Its options are `Hash` (MB, default 256), `Threads`, `Ponder`, `SyzygyPath` and `UCI_Chess960`.
+
+- **GUIs** (Cute Chess, Arena, Banksia, En Croissant, Nibbler, ChessBase/Fritz): add a new UCI engine and pick the `stardust` executable (`which stardust` prints its path).
+- **[python-chess](https://python-chess.readthedocs.io/en/latest/engine.html)**:
+
+  ```python
+  import chess, chess.engine
+
+  with chess.engine.SimpleEngine.popen_uci("stardust") as engine:
+      engine.configure({"Hash": 256, "Threads": 1})
+      board = chess.Board()
+      result = engine.play(board, chess.engine.Limit(time=1.0))
+      info = engine.analyse(board, chess.engine.Limit(depth=16))
+      print(result.move, info["score"])
+  ```
+
+- **[cutechess-cli](https://github.com/cutechess/cutechess)**:
+
+  ```bash
+  cutechess-cli -engine cmd=stardust name=Stardust -engine cmd=stockfish \
+    -each proto=uci tc=60+0.6 option.Hash=256 -rounds 10 -games 2 -repeat -pgnout games.pgn
+  ```
+
+- **By hand**: run `stardust`, type `uci`, `position startpos moves e2e4`, `go movetime 1000`.
+
+## Run it from source
 
 Install [Rust](https://rustup.rs), then:
 
@@ -39,7 +90,7 @@ Install [Rust](https://rustup.rs), then:
 cargo run --release -- serve
 ```
 
-Open <http://localhost:8080>. For a chess GUI, run `cargo build --release` and add `target/release/stardust` as a UCI engine, or download a build from [Releases](https://github.com/farilyaz/Stardust/releases). The network is built in; options are `Hash` (default 256 MB), `Threads` and `SyzygyPath`.
+Open <http://localhost:8080> to play it in your browser. `cargo build --release` puts the engine at `target/release/stardust`.
 
 ## Learn more
 
