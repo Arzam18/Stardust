@@ -324,6 +324,20 @@ The first gauge pruner (32 neurons per side) was trained on one core on 106,617 
 
 *Table 14. First depth checks of the move pruner, 100 self-play positions. Games against no model at 10 s + 0.1 s and 60 s + 0.6 s follow for the best version (issue #32).*
 
+**The first full round on Kaggle (round 3) failed, and the reason is cost.** It used the full 512-neuron pruner, trained on 62,137 move labels from 30 minutes of labelling (13.4% worth exploring; held-out loss bottomed at epoch 8 and then rose, so the model overfits this little data). On 40 positions at depth 13:
+
+| Version (held-out: pruned, worth-exploring lost) | Nodes | Time | Same move as depth 16, of 40 |
+|:---|---:|---:|---:|
+| No model | 1.00 | 1.00 | 29 |
+| No model, one ply less | 0.58 | 0.57 | 28 |
+| Full pruner, 7% pruned, 2% lost | 0.76 | 1.26 | 29 |
+| Full pruner, 19% pruned, 5% lost | 0.73 | 1.32 | 24 |
+| Full pruner, 32% pruned, 10% lost | 0.64 | 1.15 | 27 |
+
+*Table 14b. Round 3 depth checks.*
+
+The safest version kept every best move (29 of 29) with 24% fewer nodes, so the pruning decisions themselves held up. But it took 26% longer, because asking a 512-neuron network about every move costs more than the nodes it saves. In games it lost: −166 to −238 Elo at 10 s + 0.1 s, and −137 ± 51 at 60 s + 0.6 s (+6 =33 −33). Fewer nodes is not enough; the pruner must be cheap per question (issue #28). Later rounds use the 32-neuron pruner, whose time cost in Table 14 was about 9% instead of 26% to 32%.
+
 The first version failed clearly, and in two ways. **It cost time:** it was asked about every move, before the usual rules had pruned most of them, so it reached depth 13 with two thirds of the nodes and still took longer. **It pruned the wrong moves:** agreement fell from 85 to 55, far below random node cuts (73). Pruning a move outright near the root is a large bet. At a node where the opponent is refuting the last move, the refutation is the move that must not be dropped; dropping it makes a bad line look good, and that error travels straight to the root. A miss rate of 5% on held-out game positions is also far too optimistic for the positions a search really meets, most of which no game would reach. The second version asks the pruner only about moves the rules keep, prunes outright only near the leaves, and higher up turns a prune verdict into a reduction of two more plies, searched again in full if the reduced move beats α, as late-move reductions do. That recovered most of the agreement (79 of 100 when pruning with at most 2 plies left), but not enough: plain search one ply shallower agrees 81 times with 0.63 of the nodes. And the pruner still costs more time than it saves (1.09 times the time for 0.89 times the nodes).
 
 Using it *instead of* the rules showed how much the rules prune: with the gauge pruner alone, the search needed 1.65 times the nodes. The rules leave out far more moves than a pruner that is allowed to lose only 5% of the worth-exploring ones. The gauge pruner is too weak to replace them yet; its labels come from only 4,000 positions.
