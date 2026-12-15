@@ -36,6 +36,34 @@ To run the notebook manually, upload `kaggle/games.ipynb`, choose **Accelerator:
 None**, turn **Internet** on, choose the `SEED` in the first code cell, and
 select **Save Version → Save & Run All**. Use a new seed for a different month.
 
+## Leela data
+
+Leela-scored training files in Stockfish's `.binpack` format (for example
+`xushawn/test80-bt4-relabel` or `vondele/linrock_relabel_1` on HuggingFace) become
+Stardust records with `tools/binpack-text`, a separate program because the
+`sfbinpack` crate it uses is GPL-3.0. It never goes into the engine:
+
+```sh
+cd tools/binpack-text && cargo build --release && cd ../..
+tools/binpack-text/calibrate.sh month.binpack     # pick the scale with the lowest loss
+tools/binpack-text/target/release/binpack-text --keep 4 --scale S month.binpack \
+  | target/release/stardust convert --data - --out month.bin
+```
+
+It drops search-tree samples, positions without a score, the first 16 plies and
+scores beyond 10000 raw units, and keeps one in `--keep` of the rest at random;
+`convert` then drops positions in check and capture or promotion moves. One core
+handles about 330,000 positions a second.
+
+Calibrate every dataset: binpack scores are not centipawns, and the right
+`--scale` differs between datasets (on nnue-pytorch's Stockfish-scored sample it
+is about 450-500, not the 304 of Stockfish's own conversion). Wrong scales make
+the targets too confident or too timid. Only Leela-scored files are used, never
+Stockfish-scored ones (`nodes5000pv2_UHO`, `data_d9`, `dfrc_n5000`). Leela data
+is ODbL: converted files that are published must keep that license and credit
+the Leela Chess Zero project. The research behind this is in the project's local
+notes (`data/reports/NNUE training with Leela data.md`).
+
 ## Train the search-worthiness model: the move pruner (first priority)
 
 This model is the project's main lever. It looks at the position after each

@@ -1,0 +1,17 @@
+[package]
+name = "binpack-text"
+version = "0.1.0"
+edition = "2021"
+description = "Turns Stockfish-format .binpack training files (such as Leela-scored data) into Stardust's fen|score|result|move text"
+license = "GPL-3.0"
+publish = false
+
+# Its own workspace: this tool links the GPL-3.0 sfbinpack crate and is never
+# part of the engine binary.
+[workspace]
+
+[dependencies]
+sfbinpack = "0.6.5"
+
+[profile.release]
+opt-level = 3
