@@ -466,44 +466,26 @@ fn find_program(name: &str) -> Option<PathBuf> {
 
 /// Engines found on this computer, plus any given on the command line.
 pub fn find_opponents(extra: &[String]) -> Vec<Opponent> {
-    let mut list = vec![Opponent {
-        id: "classic".into(),
-        name: "Stardust Classic".into(),
-        note: "The first version, with a hand-written evaluation".into(),
-        spec: None,
-    }];
-    let one = ("Threads".to_string(), "1".to_string());
-    if let Some(path) = find_program("stockfish") {
-        for elo in [1500, 2000, 2400, 2700, 3000] {
+    // The strongest engines, at full strength. Ratings are CCRL 40/15 on one
+    // CPU (list of 14 December 2026), as the Arena gives every engine one thread.
+    let known = [
+        ("stockfish", "Stockfish", Some(3628), "Stockfish 19, the strongest engine in the world"),
+        ("reckless", "Reckless", Some(3621), "Reckless 0.9.0"),
+        ("plentychess", "PlentyChess", Some(3617), "PlentyChess 8.0.0"),
+        ("viridithas", "Viridithas", Some(3610), "Viridithas 20.0.0"),
+        ("stormphrax", "Stormphrax", Some(3607), "Stormphrax 8.0.0"),
+        ("obsidian", "Obsidian", Some(3605), "Obsidian 16.0"),
+        ("berserk", "Berserk", Some(3601), "Berserk 14"),
+        ("lc0", "Lc0", None, "Leela Chess Zero on the CPU; not rated on CCRL with this network"),
+    ];
+    let mut list = Vec::new();
+    for (id, name, rating, note) in known {
+        if let Some(path) = find_program(id) {
             list.push(Opponent {
-                id: format!("stockfish-{elo}"),
-                name: format!("Stockfish {elo}"),
-                note: format!("Stockfish limited to about {elo}"),
-                spec: Some(Spec {
-                    path: path.clone(),
-                    options: vec![
-                        one.clone(),
-                        ("UCI_LimitStrength".into(), "true".into()),
-                        ("UCI_Elo".into(), elo.to_string()),
-                    ],
-                }),
-            });
-        }
-        list.push(Opponent {
-            id: "stockfish".into(),
-            name: "Stockfish Full".into(),
-            note: "One of the strongest engines in the world".into(),
-            spec: Some(Spec { path, options: vec![one.clone()] }),
-        });
-    }
-    let known = ["reckless", "berserk", "obsidian", "viridithas", "lc0", "gnuchess"];
-    for name in known {
-        if let Some(path) = find_program(name) {
-            list.push(Opponent {
-                id: name.into(),
-                name: name[..1].to_uppercase() + &name[1..],
-                note: "Installed on this computer".into(),
-                spec: Some(Spec { path, options: Vec::new() }),
+                id: id.into(),
+                name: rating.map_or(name.to_string(), |r| format!("{name} ({r})")),
+                note: note.into(),
+                spec: Some(Spec { path, options: vec![("Threads".into(), "1".into())] }),
             });
         }
     }

@@ -80,11 +80,11 @@ function radio(id, items, key, note) {
   }));
 }
 function setup() {
-  chosen.id ??= data.opponents.find(o => o.id === 'stockfish-2400')?.id ?? data.opponents[0]?.id;
+  chosen.id ??= data.opponents.find(o => o.id === 'stockfish')?.id ?? data.opponents[0]?.id;
   radio('arenaOpponents', data.opponents.map(o => [o.id, o.name, o.note]), 'id');
   radio('arenaTimes', TIMES, 'ms');
   radio('arenaGames', GAMES.map(n => [n, String(n)]), 'games');
-  $('arenaHint').hidden = data.opponents.some(o => o.id.startsWith('stockfish'));
+  $('arenaHint').hidden = data.opponents.length > 0;
 }
 const current = () => watched >= 0 ? data.games[watched] : { start: data.start, moves: data.moves, white: data.white };
 // Opponents with a picture of their own, by the start of their name.
@@ -94,7 +94,7 @@ function strip(id, stardust, points) {
   const picked = data.opponents.find(o => o.id === chosen.id)?.name;
   const name = ($('arenaSetup').hidden ? data.opponent : picked) || 'Opponent';
   $(id).innerHTML = stardust
-    ? '<img class="pfp" src="/avatar.png" alt=""><div class="id"><span class="who">Stardust</span></div>'
+    ? '<img class="pfp" src="/avatar.png" alt=""><div class="id"><span class="who">Stardust (3250)</span></div>'
     : logo(name)
     ? `<img class="pfp logo" src="/${logo(name)}.png" alt=""><div class="id"><span class="who"></span></div>`
     : '<span class="pfp engine" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg></span><div class="id"><span class="who"></span></div>';
