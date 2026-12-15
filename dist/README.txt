@@ -9,13 +9,20 @@ Play it online: https://stardustchess.online
 
 Which file to use
 -----------------
-  stardust-VERSION-windows-x86-64-avx2.exe   any CPU with AVX2 (Intel Haswell / AMD Zen or newer): use this one
-  stardust-VERSION-windows-x86-64.exe        older x86-64 CPUs (needs SSE4.2 and POPCNT)
-  stardust-VERSION-linux-x86-64-avx2         Linux, AVX2
-  stardust-VERSION-linux-x86-64              Linux, older CPUs
+  windows-x86-64-avx2   any CPU with AVX2 (Intel Haswell / AMD Zen or newer): use this one
+  windows-x86-64        older x86-64 CPUs (needs SSE4.2 and POPCNT)
+  linux-x86-64-avx2     Linux, AVX2
+  linux-x86-64          Linux, older CPUs
+  linux-arm64           Linux on 64-bit ARM (Raspberry Pi 4/5, Graviton, ...)
+  macos-arm64           Apple silicon Macs
+  macos-x86-64          Intel Macs
 
 Each file is a single executable with the network built in: no other files
 are needed. Load it in any UCI GUI (Arena, Cute Chess, Banksia, Fritz, ...).
+Checksums for every file are in SHA256SUMS on the release page.
+
+On Linux or macOS, one command installs the right build:
+  curl -fsSL https://raw.githubusercontent.com/farilyaz/Stardust/main/install.sh | sh
 
 UCI options
 -----------

@@ -1,5 +1,12 @@
-# Builds the engine for rating lists. A run started by hand only keeps the
+# Builds the engine for every platform. A run started by hand only keeps the
 # files as artifacts; pushing a tag like v1.0.0 also publishes a release.
+#
+# Each target is published three ways:
+#   stardust-<tag>-<target>.tar.gz / .zip   the binary as `stardust`, README, LICENSE
+#                                           (what install.sh and Homebrew-style installers fetch)
+#   stardust-<tag>-<target>[.exe]           the bare binary (what rating lists download)
+#   stardust-<tag>-<os>.zip                 every Windows or Linux build in one folder
+# plus SHA256SUMS covering all of them.
 name: Release
 on:
   push:
@@ -7,6 +14,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+env:
+  # The engine's name in file names; Cargo builds target/release/$BIN.
+  BIN: stardust
 jobs:
   build:
     strategy:
@@ -15,23 +25,57 @@ jobs:
         include:
           - { os: ubuntu-latest, name: linux-x86-64, flags: "-C target-cpu=x86-64-v2" }
           - { os: ubuntu-latest, name: linux-x86-64-avx2, flags: "-C target-cpu=x86-64-v3" }
+          - { os: ubuntu-24.04-arm, name: linux-arm64, flags: "" }
           - { os: windows-latest, name: windows-x86-64, flags: "-C target-cpu=x86-64-v2", exe: .exe }
           - { os: windows-latest, name: windows-x86-64-avx2, flags: "-C target-cpu=x86-64-v3", exe: .exe }
           - { os: macos-latest, name: macos-arm64, flags: "" }
+          # Built on the Apple-silicon runner for Intel Macs, which all have SSE4.2 and POPCNT.
+          - { os: macos-latest, name: macos-x86-64, flags: "-C target-cpu=x86-64-v2", target: x86_64-apple-darwin }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
       - run: rustup toolchain install 1.95.0 --profile minimal && rustup default 1.95.0
-      - run: cargo build --release
+      - if: matrix.target
+        run: rustup target add ${{ matrix.target }}
+      - name: Build
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.target }}" ]; then
+            cargo build --release --locked --target ${{ matrix.target }}
+            cp "target/${{ matrix.target }}/release/$BIN${{ matrix.exe }}" "target/release/$BIN${{ matrix.exe }}"
+          else
+            cargo build --release --locked
+          fi
         env:
           RUSTFLAGS: ${{ matrix.flags }}
       - name: Check it plays
         shell: bash
-        run: printf 'uci\nisready\ngo depth 8\nquit\n' | target/release/stardust${{ matrix.exe }} | grep bestmove
-      - shell: bash
         run: |
-          mkdir out
-          cp target/release/stardust${{ matrix.exe }} "out/stardust-${GITHUB_REF_NAME//\//-}-${{ matrix.name }}${{ matrix.exe }}"
+          exe="target/release/$BIN${{ matrix.exe }}"
+          # An Intel Mac build runs here only under Rosetta.
+          if [ "${{ matrix.name }}" = macos-x86-64 ]; then
+            if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+              echo "::warning::Rosetta is not installed on this runner; the Intel build was not run"
+              exit 0
+            fi
+            exe="arch -x86_64 $exe"
+          fi
+          printf 'uci\nisready\ngo depth 8\nquit\n' | $exe | grep bestmove
+      - name: Package
+        shell: bash
+        run: |
+          v="${GITHUB_REF_NAME//\//-}"
+          d="$BIN-$v-${{ matrix.name }}"
+          mkdir -p out "$d"
+          cp "target/release/$BIN${{ matrix.exe }}" "out/$d${{ matrix.exe }}"
+          cp "target/release/$BIN${{ matrix.exe }}" "$d/"
+          sed "s/VERSION/$v/g" dist/README.txt > "$d/README.txt"
+          cp LICENSE "$d/LICENSE.txt"
+          if [ -n "${{ matrix.exe }}" ]; then
+            7z a -tzip -bd "out/$d.zip" "$d" > /dev/null
+          else
+            tar -czf "out/$d.tar.gz" "$d"
+          fi
       - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.name }}
@@ -52,14 +96,20 @@ jobs:
         run: |
           v="$GITHUB_REF_NAME"
           for os in windows linux; do
-            d="stardust-$v-$os"
+            d="$BIN-$v-$os"
             mkdir "$d"
-            cp out/*-$os-* "$d/"
+            # Bare binaries only: archive names end in .zip or .tar.gz.
+            for f in out/*-$os-*; do
+              case "$f" in *.zip|*.tar.gz) ;; *) cp "$f" "$d/" ;; esac
+            done
             chmod +x "$d"/*
             sed "s/VERSION/$v/g" src/dist/README.txt > "$d/README.txt"
             cp src/LICENSE "$d/LICENSE.txt"
             zip -qr "out/$d.zip" "$d"
           done
+      - name: Checksums
+        run: cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - run: cp src/install.sh out/install.sh
       - run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Stardust $GITHUB_REF_NAME" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
