@@ -45,7 +45,7 @@ that matter. It gets most of the CPU: one Kaggle slot runs rounds, the other
 four label moves. It is a separate model and label format, not another source
 of evaluation-network positions.
 
-The model improves in **rounds** of about six hours, each judged against the last:
+The model improves in **rounds** of about two hours, each judged against the last, so the hypothesis is tested several times a day:
 
 1. **Label moves** ([labelling notebook](kaggle/worth.ipynb), `launch.py harvest SEED...`,
    2 hours on CPU). `stardust gen-worth --decide 4` takes every 4th position of
@@ -59,10 +59,10 @@ The model improves in **rounds** of about six hours, each judged against the las
    nodes is left unlabelled). Records hold the position after the move and are
    tagged `0xE0 | depth` in byte 31.
 2. **Run a round** ([round notebook](kaggle/worth-round.ipynb),
-   `launch.py worth-round N`). It labels for another hour itself, trains on its
+   `launch.py worth-round N`). It labels for another half hour itself, trains on its
    own move labels and every finished harvest and earlier round (at most 30
-   million, 40 minutes), checks each version's nodes and agreement with a
-   deeper search at depth 13 on 100 positions (`stardust depth-check --mode 5`,
+   million, 15 minutes, starting from the champion), checks each version's nodes and agreement with a
+   deeper search at depth 13 on 40 positions, one version per core (`stardust depth-check --mode 5`,
    which also prints plain search one ply less as the bar to beat), screens the
    threshold versions against no model at 10+0.1, then plays the best at 60+0.6
    against round N-1's champion and against no model, with `WorthMode=5`.
@@ -95,7 +95,7 @@ about 16 times smaller on this machine only, one core at a time: 32 neurons per
 side instead of 512, then the same two hidden layers (32, 32) and one output
 (about 225,000 weights against 3.6 million, a 409 KB file against 6.5 MB). It
 answers quickly whether a label or threshold change helps at all before a
-Kaggle round spends six hours on it.
+Kaggle round spends two hours on it.
 
 **Earlier: node-level verdicts (retired).** The first designs judged whole
 nodes, not moves: worthy (no pruning), dead (searched 1–2 plies shallower) or

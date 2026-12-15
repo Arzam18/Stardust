@@ -190,7 +190,7 @@ Positions come from fast self-play games (3,000 nodes a move, from random openin
 
 ### 5.2 One training round
 
-Training runs on free Kaggle CPU sessions (4 cores, up to 12 hours each, 5 at a time). A *round* takes about six hours on one session, while the other four label moves for the next round. Each round's champion is the next round's opponent, so every round answers one question directly: is the new version better than the last one?
+Training runs on free Kaggle CPU sessions (4 cores, up to 12 hours each, 5 at a time). A *round* takes about two hours on one session, while the other four label moves for the next round. Rounds are kept short on purpose: the question each one answers, is this version better than the last, should come back several times a day, not once. Each round's champion is the next round's opponent, so every round answers one question directly: is the new version better than the last one?
 
 ![One round: label moves, train, set thresholds, check depth, screen, then play the new model against the last champion at 60+0.6.](assets/paper/fig-pipeline.svg)
 
@@ -198,14 +198,14 @@ Training runs on free Kaggle CPU sessions (4 cores, up to 12 hours each, 5 at a 
 
 | Step | Time | Output |
 |:---|---:|:---|
-| Label moves | 1 h | about 1 million labels per session |
-| Train on every round's labels so far | ≤ 40 min | one network, early stopping on held-out loss |
-| Write threshold versions | seconds | 3 to 4 versions |
-| Depth check: nodes and time to depth 13, with and without, and plain search one ply less | minutes | does the model buy depth? |
-| Screen each version at 10 s + 0.1 s | ≈ 1 h | the best version |
-| 60 s + 0.6 s: new vs last champion, new vs no model | remaining ≈ 3 h | the verdict and the next champion |
+| Label moves (plus the four labelling sessions' output) | 30 min | about half a million labels per session |
+| Train on every round's labels so far, from the champion's weights | ≤ 15 min | one network, early stopping on held-out loss |
+| Write threshold versions | seconds | 3 versions |
+| Depth check: nodes and time to depth 13, with and without, and plain search one ply less (one version per core) | ≈ 15 min | does the model buy depth? |
+| Screen each version at 10 s + 0.1 s, 40 game pairs | ≈ 25 min | the best version |
+| 60 s + 0.6 s: new vs last champion, new vs no model | remaining ≈ 45 min | the verdict and the next champion |
 
-*Table 8. One round. The depth check is fast; the games decide.*
+*Table 8. One round of about two hours. The depth check is fast; the games decide. A short round's 60 s + 0.6 s result is noisy (about 100 games), so a champion that keeps winning across rounds is the stronger evidence.*
 
 **Rounds as evolution.** The rounds select like evolution: each generation writes three or four threshold versions, games pick one, and it survives only by beating no model and the last champion. Two more ingredients make each generation build on the last. *Inheritance:* a round's network starts from the champion's weights rather than from the evaluator's neurons again. *Co-evolution:* the champion pruner plays the labelling games and picks half the labelled positions from inside its own short searches, so each generation learns about the positions its parent's search actually reaches, which addresses the shift between game positions and tree positions (Section 7.2). The labels themselves always come from the plain depth-16 search, so the pruner never grades its own homework.
 
