@@ -168,31 +168,38 @@ def main():
     for a_, b_ in zip(sizes, sizes[1:]):
         w = torch.nn.Parameter(torch.randn(b_, a_, device=dev) * (2 / a_) ** 0.5)
         head += [w, torch.nn.Parameter(torch.zeros(b_, device=dev))]
-    if args.init:
-        # Inheritance: the last champion's input layer and head, then trained further.
+    def inherit():
+        """Inheritance: the last champion's input layer and head, then trained further."""
         blob = open(args.init, "rb").read()
-        magic = blob[:8]
-        if magic != (MAGIC_V4 if outputs == 2 else MAGIC_V3):
-            raise SystemExit(f"{args.init} is not a model with {outputs} output(s)")
+        if blob[:8] != (MAGIC_V4 if outputs == 2 else MAGIC_V3):
+            raise ValueError(f"{args.init} is not a model with {outputs} output(s)")
         n_ft = struct.unpack("<I", blob[8:12])[0]
         at = 12 + n_ft
         l1, l2 = struct.unpack("<II", blob[at:at + 8])
         at += 8 + (4 if outputs == 2 else 0) + 8  # context count (version 4), thresholds
-        if [l1, l2] != sizes[1:3]:
-            raise SystemExit(f"{args.init} has layers {l1},{l2}, not {sizes[1]},{sizes[2]}")
+        floats = np.frombuffer(blob[at:], dtype="<f4")
+        if [l1, l2] != sizes[1:3] or len(floats) != sum(t.numel() for t in head):
+            raise ValueError(f"{args.init} has a different width or layers")
         tmp = args.out + ".init"
         open(tmp, "wb").write(blob[12:12 + n_ft])
-        load_network(net, tmp)
-        os.remove(tmp)
-        floats = np.frombuffer(blob[at:], dtype="<f4")
-        if len(floats) != sum(t.numel() for t in head):
-            raise SystemExit(f"{args.init} has a different input width")
+        try:
+            load_network(net, tmp)
+        except SystemExit as e:
+            raise ValueError(str(e))
+        finally:
+            os.remove(tmp)
         with torch.no_grad():
             k = 0
             for t in head:
                 t.copy_(torch.tensor(floats[k:k + t.numel()].copy(), device=dev).reshape(t.shape))
                 k += t.numel()
         print(f"inheriting from {args.init}", flush=True)
+    if args.init:
+        try:
+            inherit()
+        except ValueError as e:
+            # A champion of another shape (say, from before the width changed): start fresh.
+            print(f"not inheriting: {e}; starting from the evaluator's neurons", flush=True)
     opt = torch.optim.Adam([
         {"params": head, "lr": 0.001},
         {"params": [net.ft, net.factor, net.fb], "lr": 0.0001},  # fine-tune, do not undo

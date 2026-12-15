@@ -75,6 +75,11 @@ python3 kaggle/launch.py worth-round 1
 python3 kaggle/launch.py worth-round 2
 ```
 
+**At least a million labels.** A round labels for 30 minutes, then on until it
+has a million move labels in all (its own plus every earlier round's and
+harvest's), for at most 90 minutes. With fewer it neither trains nor judges, and
+the champion stays: nothing is concluded from small data.
+
 **Evolution.** Each round builds on the last champion in two ways.
 *Inheritance:* training starts from the champion's weights (`train_worth.py
 --init`), not from the evaluator's neurons again. *Co-evolution:* the champion
