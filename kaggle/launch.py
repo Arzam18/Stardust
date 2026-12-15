@@ -119,9 +119,12 @@ elif what == "worth":
         push(f"stardust-worth-{seed}", f"stardust-worth-{seed}",
              notebook("worth.ipynb", {"SEED": int(seed)}), gpu=False)
 elif what == "harvest":
+    # The newest finished round is attached, so its champion pruner plays the games.
+    done = lambda k: "COMPLETE" in kaggle("kernels", "status", k)
+    rounds = sorted((k for k in mine("stardust-worth-round-") if done(k)), key=lambda k: int(k.rsplit("-", 1)[1]))
     for seed in sys.argv[2:] or ["1"]:
         push(f"stardust-harvest-{seed}", f"stardust-harvest-{seed}",
-             notebook("worth.ipynb", {"SEED": int(seed), "DECIDE": 4}), gpu=False)
+             notebook("worth.ipynb", {"SEED": int(seed), "DECIDE": 4}), gpu=False, kernels=rounds[-1:])
 elif what == "worth-round":
     # Round N: the last round (its champion and labels) and every finished harvest.
     n = int(sys.argv[2])

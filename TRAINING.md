@@ -75,6 +75,16 @@ python3 kaggle/launch.py worth-round 1
 python3 kaggle/launch.py worth-round 2
 ```
 
+**Evolution.** Each round builds on the last champion in two ways.
+*Inheritance:* training starts from the champion's weights (`train_worth.py
+--init`), not from the evaluator's neurons again. *Co-evolution:* the champion
+plays the labelling games and picks half the labelled positions from inside its
+own short searches (`gen-worth --worth CHAMPION --tree 50`), so each generation
+learns about the positions its parent's search really reaches. The labels
+themselves still come from the plain depth-16 search, never from the pruner.
+Harvest notebooks attach the newest finished round for its champion. A round's
+model becomes champion only if it beats no model (and the last champion).
+
 **Thresholds.** `kaggle/train_worth.py` sets the prune threshold so that at
 most `--dead-miss` of the worth-exploring moves are pruned, and the explore
 threshold so that `--recall` of them are explored (0 turns explore off).

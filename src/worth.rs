@@ -376,16 +376,28 @@ pub fn generate(
     tree: usize,
     decide: usize,
     evaluator: crate::eval::Evaluator,
+    champion: Option<Arc<Worth>>,
 ) -> std::io::Result<()> {
     let file = Arc::new(Mutex::new(std::io::BufWriter::new(std::fs::File::create(out)?)));
     let done = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     std::thread::scope(|scope| {
         for t in 0..threads.max(1) {
             let (file, done, evaluator) = (file.clone(), done.clone(), evaluator.clone());
+            let champion = champion.clone();
             scope.spawn(move || {
                 let mut rng = Rng(seed.wrapping_mul(1_000_003) ^ ((t as u64 + 1) * 0x9E37_79B9));
                 let mut player = Searcher::new(16, evaluator.clone());
                 let mut probe = Searcher::new(64, evaluator.clone());
+                // Co-evolution (move labels): the last champion pruner plays the
+                // games and picks positions from inside its own searches; the
+                // labels still come from the plain deep search in `probe`.
+                let mut scout = Searcher::new(16, evaluator.clone());
+                if let Some(w) = &champion {
+                    for s in [&mut player, &mut scout] {
+                        s.worth = Some(w.clone());
+                        s.worth_mode = 5;
+                    }
+                }
                 let net = evaluator.network().cloned();
                 use std::sync::atomic::Ordering::Relaxed;
                 while done.load(Relaxed) < positions {
@@ -399,7 +411,21 @@ pub fn generate(
                             break;
                         }
                         if ply % 4 == 0 && !board.in_check() && decide == 4 {
-                            let recs = move_labels(&mut probe, &board, depth);
+                            // `tree` percent of positions come from inside a short search.
+                            let mut target = board;
+                            if rng.below(100) < tree {
+                                scout.clear();
+                                scout.sampling = true;
+                                let limits = Limits { nodes: Some(20_000), ..Default::default() };
+                                scout.search(&board, &[], limits, |_| {});
+                                scout.sampling = false;
+                                scout.results.clear();
+                                let samples = std::mem::take(&mut scout.samples);
+                                if !samples.is_empty() {
+                                    target = samples[rng.below(samples.len())].board;
+                                }
+                            }
+                            let recs = move_labels(&mut probe, &target, depth);
                             let mut f = file.lock().unwrap();
                             for rec in &recs {
                                 f.write_all(rec).ok();

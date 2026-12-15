@@ -32,7 +32,7 @@ The model looks at the position after each move and says explore or prune (PAPER
 - [ ] Cut the pruner's cost per call: time is still 0.2 above the node ratio (#28)
 - [ ] Games: gauge pruner vs no model, 10+0.1 screen, then 60+0.6
 - [ ] Kaggle rounds on move labels (notebooks switched; next round picks it up)
-- [ ] Labels from positions inside the depth-16 search, not only game positions
+- [x] Evolution: each round starts from the champion's weights (inheritance) and the champion plays the labelling games and picks half the positions from inside its own searches (co-evolution); labels still come from the plain depth-16 search (#30)
 - [ ] Order moves by P(explore)
 - [ ] Build the winning model into the binary once it passes at 60+0.6
 

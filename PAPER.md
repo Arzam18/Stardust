@@ -207,6 +207,8 @@ Training runs on free Kaggle CPU sessions (4 cores, up to 12 hours each, 5 at a 
 
 *Table 8. One round. The depth check is fast; the games decide.*
 
+**Rounds as evolution.** The rounds select like evolution: each generation writes three or four threshold versions, games pick one, and it survives only by beating no model and the last champion. Two more ingredients make each generation build on the last. *Inheritance:* a round's network starts from the champion's weights rather than from the evaluator's neurons again. *Co-evolution:* the champion pruner plays the labelling games and picks half the labelled positions from inside its own short searches, so each generation learns about the positions its parent's search actually reaches, which addresses the shift between game positions and tree positions (Section 7.2). The labels themselves always come from the plain depth-16 search, so the pruner never grades its own homework.
+
 ### 5.3 What inference costs
 
 The pruner is asked once per move considered, not once per node, so its cost is paid many millions of times a second. Two things keep it small. Its first layer is incremental: a move changes a few inputs, so the 32 or 512 neurons per side are updated, not recomputed. And each thread caches the first layer's output by position hash, because the same position is reached again by other move orders and in every iteration. What remains is the head: about 3,100 multiply–adds for the gauge model, 34,000 for the full one. The evaluator's own update and output layer cost the same order as the full model, which is why the gauge model is the first to be tested in games.

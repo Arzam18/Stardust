@@ -29,7 +29,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
                       search --extra plies deeper, on --count self-play positions (--seed --net)
   compare-nets        how two networks differ on --count self-play positions: static scores and
                       the move each picks at --depth (--a --b --seed --csv)
-  gen-worth           search-worthiness labels: --out --count --depth --shallow --seed --threads --tree --decide (2: harvest trees, 3: probe nodes in the search) --net
+  gen-worth           search-worthiness labels: --out --count --depth --shallow --seed --threads --tree --decide (4: move labels; 2, 3: older node labels) --worth (champion pruner for the games and --tree positions) --net
   train-nnue          --data --out --hidden --epochs --threads --kings flat|buckets
   nnue-loss           loss of --net on the first --count positions of --data (.bin)
   learn-pruning       as gen-positions, plus --rate; --games counts pairs
@@ -145,6 +145,10 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             o.get("tree", 75usize)?,
             o.get("decide", 0usize)?,
             o.evaluator("net")?,
+            match o.text("worth", "").as_str() {
+                "" => None,
+                path => Some(std::sync::Arc::new(stardust::worth::Worth::load(path)?)),
+            },
         )
         .map_err(|e| e.to_string()),
         "worth-eval" => {
