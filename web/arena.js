@@ -103,8 +103,8 @@ function setup() {
 const current = () => watched >= 0 ? data.games[watched] : { start: data.start, moves: data.moves, white: data.white };
 // Opponents with a picture of their own; the rest get their initial.
 const LOGOS = ['stockfish', 'reckless', 'lc0', 'viridithas', 'stormphrax'];
-const badge = o => LOGOS.includes(o?.id)
-  ? `<img class="pfp logo" src="/${o.id}.png" alt="">`
+const badge = o => LOGOS.includes(o?.id.split('-')[0])
+  ? `<img class="pfp logo" src="/${o.id.split('-')[0]}.png" alt="">`
   : `<span class="pfp engine" aria-hidden="true">${(o?.name ?? '?')[0]}</span>`;
 function strip(id, stardust, points) {
   // Before a match, the opponent that is picked.

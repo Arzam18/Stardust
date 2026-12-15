@@ -492,6 +492,24 @@ pub fn find_opponents(extra: &[String]) -> Vec<Opponent> {
             });
         }
     }
+    // The benchmark Stardust beats: Stockfish held to 3190 on its own scale.
+    if let Some(path) = find_program("stockfish") {
+        let at = list.iter().position(|o| o.id == "stockfish").map_or(0, |i| i + 1);
+        list.insert(at, Opponent {
+            id: "stockfish-3190".into(),
+            name: "Stockfish 3190".into(),
+            note: "Stockfish 19 limited to 3190 on its own Elo scale, the level Stardust beat by +134".into(),
+            rating: Some(3190),
+            spec: Some(Spec {
+                path,
+                options: vec![
+                    ("Threads".into(), "1".into()),
+                    ("UCI_LimitStrength".into(), "true".into()),
+                    ("UCI_Elo".into(), "3190".into()),
+                ],
+            }),
+        });
+    }
     for (i, p) in extra.iter().enumerate() {
         let path = PathBuf::from(p);
         let name = path.file_stem().map_or("Engine".into(), |s| s.to_string_lossy().into_owned());
