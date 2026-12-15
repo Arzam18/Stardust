@@ -37,7 +37,12 @@ The search-worthiness network is still being trained: it is not built into the r
 
 ## Install
 
-Stardust is a single executable with its network built in: no other files are needed.
+There are two engines, each a single executable with its networks built in:
+
+- **`stardust`**: hand-written pruning. Fast; the one for bullet and rating lists.
+- **`starwanderer`**: the same engine with the search-worthiness network built in and on. Experimental, and currently weaker.
+
+Every method below installs both.
 
 **Linux and macOS**, the right build for your CPU into `~/.local/bin`:
 
@@ -45,7 +50,7 @@ Stardust is a single executable with its network built in: no other files are ne
 curl -fsSL https://raw.githubusercontent.com/farilyaz/Stardust/main/install.sh | sh
 ```
 
-Set `STARDUST_VERSION=v1.0.0` or `STARDUST_INSTALL_DIR=/usr/local/bin` before `sh` to change what goes where. The script checks the download against the release's `SHA256SUMS`.
+Set `STARDUST_ENGINES=stardust` (or `starwanderer`), `STARDUST_VERSION=v1.0.0` or `STARDUST_INSTALL_DIR=/usr/local/bin` before `sh` to change what goes where. Releases up to v1.0.0 have only `stardust`. The script checks the download against the release's `SHA256SUMS`.
 
 **Cargo**, from source with [Rust](https://rustup.rs) 1.95 or newer:
 
@@ -55,9 +60,9 @@ cargo install --locked --git https://github.com/farilyaz/Stardust
 
 Add `RUSTFLAGS="-C target-cpu=native"` in front for a faster build tuned to your CPU.
 
-**Windows**, or by hand: download the archive for your platform from [Releases](https://github.com/farilyaz/Stardust/releases/latest). On x86-64, pick the `avx2` build if your CPU has AVX2 (most from 2015 on).
+**Windows**, or by hand: download the archive for your platform, which holds both engines, from [Releases](https://github.com/farilyaz/Stardust/releases/latest). On x86-64, pick the `avx2` build if your CPU has AVX2 (most from 2015 on).
 
-Check it works with `stardust bench`, which prints the node count and speed.
+Check it works with `stardust bench` or `starwanderer bench`, which print the node count and speed.
 
 Both engines build from the same source: `cargo build --release` makes `target/release/stardust` and `target/release/starwanderer`, and `cargo install` installs both. StarWanderer takes the same commands and options; `setoption name WorthFile value none` turns its pruner off, which makes it play exactly like Stardust.
 
@@ -65,7 +70,7 @@ Both engines build from the same source: `cargo build --release` makes `target/r
 
 Stardust speaks [UCI](https://backscattering.de/chess/uci/), so any chess GUI or program can drive it. Its options are `Hash` (MB, default 256), `Threads`, `Ponder`, `SyzygyPath` and `UCI_Chess960`.
 
-- **GUIs** (Cute Chess, Arena, Banksia, En Croissant, Nibbler, ChessBase/Fritz): add a new UCI engine and pick the `stardust` executable (`which stardust` prints its path).
+- **GUIs** (Cute Chess, Arena, Banksia, En Croissant, Nibbler, ChessBase/Fritz): add a new UCI engine and pick the `stardust` or `starwanderer` executable (`which stardust` prints its path).
 - **[python-chess](https://python-chess.readthedocs.io/en/latest/engine.html)**:
 
   ```python
@@ -96,7 +101,7 @@ Install [Rust](https://rustup.rs), then:
 cargo run --release -- serve
 ```
 
-Open <http://localhost:8080> to play it in your browser. `cargo build --release` puts the engine at `target/release/stardust`.
+Open <http://localhost:8080> to play it in your browser. `cargo build --release` puts the engines at `target/release/stardust` and `target/release/starwanderer`.
 
 ## Learn more
 
