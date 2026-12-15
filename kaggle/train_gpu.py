@@ -46,6 +46,12 @@ LIMIT = 1.98  # keeps quantised weights inside their integer ranges
 # mirroring onto files a to d). Must match KING_LAYOUT in src/nnue.rs.
 KING_LAYOUT = [0, 1, 2, 3, 4, 4, 5, 5, 6, 6, 6, 6] + [7] * 20
 FLAT = [0] * 32
+# Nova (format SDNNUE05, ARCHITECTURE.md): 16 king buckets, pairwise product,
+# 16 output buckets (8 by piece count x queens on the board), deep head.
+# Must match NOVA_KINGS in src/nnue.rs.
+NOVA_KINGS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 12, 13, 13] + [14, 14, 15, 15] * 4
+NOVA_BUCKETS, NOVA_L2, NOVA_L3 = 16, 16, 32
+NOVA_QP = 127  # the pairwise product's int8 scale in the engine
 STREAM_CHUNK, STREAM_MIX = 4096, 2048  # --stream: positions per chunk, chunks mixed (8M a block)
 
 
@@ -91,6 +97,10 @@ def decode(rec, kings, rows):
     own = own.masked_fill(empty, FEATURES)
     opp = opp.masked_fill(empty, FEATURES)
     bucket = b[:, 25]
+    if NOVA:  # piece-count bucket, plus 8 when a queen is on the board
+        queens = (((piece == 4) | (piece == 10)) & ~empty).any(1)
+        count = bits.sum(1)
+        bucket = (count - 2).clamp(0, 31) // 4 + 8 * queens.long()
     score = b[:, 26] | (b[:, 27] << 8)
     score = (score - 65536 * (score >= 32768)).float() / SCALE  # signed 16-bit
     result = b[:, 28].float() / 2
@@ -153,6 +163,116 @@ class Net(torch.nn.Module):
         return out[:, 0], out[:, 1]
 
 
+NOVA = False  # set by --arch nova
+
+
+class Nova(torch.nn.Module):
+    """L1 (factorised king buckets) -> pairwise product -> per-bucket deep head
+    with a skip connection, two outputs: score and its expected error."""
+
+    def __init__(self, hidden, kings):
+        super().__init__()
+        self.h, self.kings, self.layers = hidden, list(kings), ("nova",)
+        self.rows = (max(kings) + 1) * FEATURES
+        self.ft = torch.nn.Parameter(torch.zeros(self.rows + 1, hidden))
+        self.factor = torch.nn.Parameter((torch.rand(FEATURES + 1, hidden) - 0.5) * 0.2)
+        self.fb = torch.nn.Parameter((torch.rand(hidden) - 0.5) * 0.1 + 0.25)
+        nb, l2, l3 = NOVA_BUCKETS, NOVA_L2, NOVA_L3
+        r = lambda *n: torch.nn.Parameter((torch.rand(*n) - 0.5) * 2 / math.sqrt(n[-1]))
+        self.w2, self.b2 = r(nb, l2, hidden), torch.nn.Parameter(torch.zeros(nb, l2))
+        self.w3, self.b3 = r(nb, l3, 2 * l2), torch.nn.Parameter(torch.zeros(nb, l3))
+        self.w4, self.b4 = r(nb, 2, l3 + 2 * l2), torch.nn.Parameter(torch.zeros(nb, 2))
+        self.zero_padding()
+
+    zero_padding = Net.zero_padding
+    merged = Net.merged
+
+    def clamp_weights(self):
+        with torch.no_grad():
+            for t in (self.ft, self.factor, self.fb, self.w2):
+                t.clamp_(-LIMIT, LIMIT)
+
+    def forward(self, own_b, opp_b, own, opp, bucket):
+        half = self.h // 2
+
+        def side(idx_b, idx):
+            x = (F.embedding_bag(idx_b, self.ft, mode="sum", padding_idx=self.rows)
+                 + F.embedding_bag(idx, self.factor, mode="sum", padding_idx=FEATURES) + self.fb).clamp(0, 1)
+            return x[:, :half] * x[:, half:]
+
+        act = torch.cat([side(own_b, own), side(opp_b, opp)], 1)
+        # The engine keeps floor(product * 127): train on the same grid.
+        act = act + (torch.floor(act * NOVA_QP) / NOVA_QP - act).detach()
+        n = len(bucket)
+        y = (act @ self.w2.reshape(-1, self.h).t()).view(n, NOVA_BUCKETS, NOVA_L2)
+        y = y[torch.arange(n, device=y.device), bucket] + self.b2[bucket]
+        c = y.clamp(0, 1)
+        d = torch.cat([c, c * c], 1)
+        z = (torch.bmm(self.w3[bucket], d.unsqueeze(2)).squeeze(2) + self.b3[bucket]).clamp(0, 1)
+        out = torch.bmm(self.w4[bucket], torch.cat([z, d], 1).unsqueeze(2)).squeeze(2) + self.b4[bucket]
+        return out[:, 0], out[:, 1]
+
+
+def save_nova(net, path):
+    f32 = lambda t: t.detach().float().cpu().numpy().astype("<f4").tobytes()
+    w2 = net.w2.detach().permute(0, 2, 1)  # [bucket][input][L2], for the engine's sparse product
+    parts = [b"SDNNUE05", struct.pack("<I", net.h), bytes(net.kings),
+             bytes([NOVA_BUCKETS, NOVA_L2, NOVA_L3, 0]),
+             rounded(net.merged().clamp(-LIMIT, LIMIT), QA).astype("<i2").tobytes(),
+             rounded(net.fb.clamp(-LIMIT, LIMIT), QA).astype("<i2").tobytes(),
+             rounded(w2.clamp(-LIMIT, LIMIT), QB).astype("<i1").tobytes(),
+             f32(net.b2), f32(net.w3), f32(net.b3), f32(net.w4), f32(net.b4)]
+    with open(path, "wb") as f:
+        f.write(b"".join(parts))
+
+
+def load_nova(net, path):
+    """Starts Nova from a Nova file, or its first layer from an SDNNUE03 network:
+    each new king bucket copies the old bucket that covered the same king squares."""
+    data = open(path, "rb").read()
+    magic, h = data[:8], struct.unpack("<I", data[8:12])[0]
+    if h != net.h:
+        raise SystemExit(f"{path} has {h} neurons, not {net.h}")
+    dev = net.fb.device
+    t = lambda a, q: torch.tensor(a.astype(np.float32) / q, device=dev)
+    if magic == b"SDNNUE05":
+        if list(data[12:44]) != net.kings or tuple(data[44:47]) != (NOVA_BUCKETS, NOVA_L2, NOVA_L3):
+            raise SystemExit(f"{path} has a different king layout or head")
+        at = 48
+        shorts = np.frombuffer(data, dtype="<i2", count=net.rows * h + h, offset=at)
+        at += shorts.nbytes
+        w2 = np.frombuffer(data, dtype="<i1", count=NOVA_BUCKETS * h * NOVA_L2, offset=at)
+        at += w2.nbytes
+        floats = np.frombuffer(data, dtype="<f4", offset=at)
+        with torch.no_grad():
+            net.ft[: net.rows] = t(shorts[: net.rows * h], QA).reshape(net.rows, h)
+            net.factor.zero_()
+            net.fb[:] = t(shorts[net.rows * h :], QA)
+            net.w2[:] = t(w2, QB).reshape(NOVA_BUCKETS, h, NOVA_L2).permute(0, 2, 1)
+            k = 0
+            for p in (net.b2, net.w3, net.b3, net.w4, net.b4):
+                p.copy_(torch.tensor(floats[k : k + p.numel()].copy(), device=dev).reshape(p.shape))
+                k += p.numel()
+        net.zero_padding()
+        print(f"starting from {path}", flush=True)
+        return
+    old_kings, start = (list(data[12:44]), 44) if magic == b"SDNNUE03" else (FLAT, 12)
+    rows = (max(old_kings) + 1) * FEATURES
+    shorts = np.frombuffer(data, dtype="<i2", count=rows * h + h, offset=start)
+    old = t(shorts[: rows * h], QA).reshape(rows, h)
+    with torch.no_grad():
+        net.factor.zero_()
+        done = set()
+        for slot in range(32):
+            nb, ob = net.kings[slot], old_kings[slot]
+            if nb not in done:
+                net.ft[nb * FEATURES : (nb + 1) * FEATURES] = old[ob * FEATURES : (ob + 1) * FEATURES]
+                done.add(nb)
+        net.fb[:] = t(shorts[rows * h :], QA)
+    net.zero_padding()
+    print(f"first layer from {path} ({magic.decode()}); the head starts fresh", flush=True)
+
+
 RESULT_WEIGHT = 0.1  # share of the game result in the target; set by --result-weight
 
 
@@ -172,6 +292,8 @@ def rounded(x, scale):
 
 
 def save(net, path):
+    if isinstance(net, Nova):
+        return save_nova(net, path)
     h = net.h
     if net.layers:
         f32 = lambda t: t.detach().float().cpu().numpy().astype("<f4").tobytes()
@@ -306,12 +428,15 @@ def main():
                     help="stop after this many epochs without a better held-out loss")
     ap.add_argument("--stream", action="store_true",
                     help="read data from disk in shuffled chunks instead of loading it all")
+    ap.add_argument("--arch", choices=["v3", "nova"], default="v3",
+                    help="nova: the SDNNUE05 network of ARCHITECTURE.md")
     ap.add_argument("--init", default="", help="network to start from, e.g. nets/stardust.nnue")
     args = ap.parse_args()
     # A warm start only needs to adjust a trained network; a full rate undoes it.
     args.lr = args.lr or (0.0003 if args.init else 0.001)
-    global RESULT_WEIGHT
+    global RESULT_WEIGHT, NOVA
     RESULT_WEIGHT = args.result_weight
+    NOVA = args.arch == "nova"
     timed = args.hours > 0
     if timed:
         args.epochs = 0  # recorded in the checkpoint; a timed run has no fixed count
@@ -365,12 +490,12 @@ def main():
     print(f"{count:,} positions ({count * RECORD / 2**30:.1f} GiB, on {where}), {held:,} held out",
           flush=True)
 
-    layout = KING_LAYOUT if args.kings == "buckets" else FLAT
+    layout = NOVA_KINGS if NOVA else KING_LAYOUT if args.kings == "buckets" else FLAT
     kings = torch.tensor(layout, device=dev)
-    layers = tuple(int(x) for x in args.layers.split(",") if x)
-    net = Net(args.hidden, layout, layers).to(dev)
+    layers = ("nova",) if NOVA else tuple(int(x) for x in args.layers.split(",") if x)
+    net = (Nova(args.hidden, layout) if NOVA else Net(args.hidden, layout, layers)).to(dev)
     if args.init:
-        load_network(net, args.init)
+        (load_nova if NOVA else load_network)(net, args.init)
     opt = torch.optim.Adam(net.parameters(), lr=args.lr, betas=(0.9, 0.999), eps=1e-8)
 
     def held_out_loss():
@@ -450,9 +575,12 @@ def main():
             opt.zero_grad(set_to_none=True)
             loss_of(net, batch, kings).backward()
             opt.step()
-            with torch.no_grad():
-                for p in net.parameters():
-                    p.clamp_(-LIMIT, LIMIT)
+            if isinstance(net, Nova):
+                net.clamp_weights()  # only the integer layers; the head is float
+            else:
+                with torch.no_grad():
+                    for p in net.parameters():
+                        p.clamp_(-LIMIT, LIMIT)
             net.zero_padding()
         if timed:
             used += time.time() - tick

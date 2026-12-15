@@ -204,6 +204,22 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             println!("loss {loss:.5}");
             Ok(())
         }
+        "nnue-eval" => {
+            // Static evaluation of each FEN on standard input (`fen` or `fen|...`):
+            // score and uncertainty in centipawns, from the side to move.
+            let net = Network::load(&o.text("net", "nets/stardust.nnue"))?;
+            for line in std::io::stdin().lines().map_while(Result::ok) {
+                let fen = line.split('|').next().unwrap_or("").trim();
+                match Board::from_fen(fen) {
+                    Ok(board) => {
+                        let e = net.evaluate(&net.refresh(&board), &board);
+                        println!("{} {}", e.score, e.uncertainty);
+                    }
+                    Err(e) => println!("error {e}"),
+                }
+            }
+            Ok(())
+        }
         "versus" => {
             let spec = |name: &str| {
                 let options = o.text(&format!("{name}-options"), "");

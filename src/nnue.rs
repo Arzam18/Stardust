@@ -6,6 +6,10 @@
 //! The output layer is chosen by the number of pieces left. Output 0 is the
 //! score, output 1 the expected absolute error.
 //!
+//! Nova networks (`SDNNUE05`, ARCHITECTURE.md) share the first layer and its
+//! incremental updates, then take a pairwise product and a deep head per
+//! output bucket instead of the single output layer.
+//!
 //! File layout (little endian): magic, u32 hidden size, u8 king bucket for each
 //! of the 32 king squares (rank by rank, files a to d, from that side's view),
 //! i16 feature weights [768 K][H], i16 feature biases [H], i16 output weights
@@ -32,6 +36,25 @@ pub const KING_LAYOUT: [u8; 32] = [
     7, 7, 7, 7, //
     7, 7, 7, 7, //
 ];
+/// Nova's king buckets: one per square on the first three ranks (files a to d
+/// after mirroring), then coarser. Must match NOVA_KINGS in kaggle/train_gpu.py.
+pub const NOVA_KINGS: [u8; 32] = [
+    0, 1, 2, 3, //
+    4, 5, 6, 7, //
+    8, 9, 10, 11, //
+    12, 12, 13, 13, //
+    14, 14, 15, 15, //
+    14, 14, 15, 15, //
+    14, 14, 15, 15, //
+    14, 14, 15, 15, //
+];
+pub const NOVA_MAGIC: &[u8; 8] = b"SDNNUE05";
+/// Nova's head: output buckets, and the sizes of its two hidden layers.
+pub const NOVA_BUCKETS: usize = 16;
+const L2: usize = 16;
+const L3: usize = 32;
+/// The pairwise product's scale: `(a * b) >> 9` of two values up to 255.
+const QP: f32 = 127.0;
 /// One bucket: the same as a network without king buckets.
 pub const FLAT: [u8; 32] = [0; 32];
 pub const BUCKETS: usize = 8;
@@ -49,6 +72,29 @@ pub struct Network {
     pub feature_biases: Vec<i16>,
     pub output_weights: Vec<i16>,
     pub output_biases: Vec<i32>,
+    /// Nova's deep head; `None` for the single output layer.
+    pub head: Option<Box<Head>>,
+}
+
+/// Nova's layers after the first, for each of the 16 output buckets.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Head {
+    /// [bucket][input][L2], int8 at scale QB: one row of L2 weights per input,
+    /// so only the inputs that are not zero are visited.
+    pub w2: Vec<i8>,
+    pub b2: Vec<f32>,
+    /// [bucket][L3][2 L2]
+    pub w3: Vec<f32>,
+    pub b3: Vec<f32>,
+    /// [bucket][2][L3 + 2 L2]: from L3 and, skipping it, from L2's activations.
+    pub w4: Vec<f32>,
+    pub b4: Vec<f32>,
+}
+
+/// Nova's output bucket: the piece-count bucket, plus 8 with a queen on the board.
+pub fn nova_bucket(board: &Board) -> usize {
+    let queens = board.bb(Color::White, Kind::Queen) | board.bb(Color::Black, Kind::Queen);
+    bucket(board) + 8 * (queens != 0) as usize
 }
 
 /// Hidden layer values seen from White and from Black, stored back to back.
@@ -95,6 +141,20 @@ pub fn bucket(board: &Board) -> usize {
 
 impl Network {
     pub fn to_bytes(&self) -> Vec<u8> {
+        if let Some(head) = &self.head {
+            let mut out = NOVA_MAGIC.to_vec();
+            out.extend((self.hidden as u32).to_le_bytes());
+            out.extend(self.kings);
+            out.extend([NOVA_BUCKETS as u8, L2 as u8, L3 as u8, 0]);
+            for part in [&self.feature_weights, &self.feature_biases] {
+                out.extend(part.iter().flat_map(|w| w.to_le_bytes()));
+            }
+            out.extend(head.w2.iter().map(|&w| w as u8));
+            for part in [&head.b2, &head.w3, &head.b3, &head.w4, &head.b4] {
+                out.extend(part.iter().flat_map(|w| w.to_le_bytes()));
+            }
+            return out;
+        }
         let mut out = MAGIC.to_vec();
         out.extend((self.hidden as u32).to_le_bytes());
         out.extend(self.kings);
@@ -106,6 +166,9 @@ impl Network {
     }
 
     pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
+        if data.len() >= 8 && &data[..8] == NOVA_MAGIC {
+            return Self::from_nova_bytes(data);
+        }
         if data.len() < 12 || (&data[..8] != MAGIC && &data[..8] != MAGIC_V2) {
             return Err("not a Stardust network".into());
         }
@@ -146,6 +209,70 @@ impl Network {
             feature_biases,
             output_weights,
             output_biases,
+            head: None,
+        })
+    }
+
+    fn from_nova_bytes(data: &[u8]) -> Result<Self, String> {
+        if data.len() < 48 {
+            return Err("network file has the wrong length".into());
+        }
+        let hidden = u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize;
+        if hidden == 0 || hidden > MAX_HIDDEN || hidden % 2 != 0 {
+            return Err("unsupported hidden size".into());
+        }
+        let kings: [u8; 32] = data[12..44].try_into().unwrap();
+        if king_buckets(&kings) > 32 {
+            return Err("too many king buckets".into());
+        }
+        if data[44..47] != [NOVA_BUCKETS as u8, L2 as u8, L3 as u8] {
+            return Err("unsupported Nova head".into());
+        }
+        let rows = FEATURES * king_buckets(&kings);
+        let nb = NOVA_BUCKETS;
+        let floats = nb * (L2 + L3 * 2 * L2 + L3 + 2 * (L3 + 2 * L2) + 2);
+        let shorts = rows * hidden + hidden;
+        if data.len() != 48 + shorts * 2 + nb * hidden * L2 + floats * 4 {
+            return Err("network file has the wrong length".into());
+        }
+        let mut at = 48;
+        let mut i16s = |n: usize| {
+            let v = data[at..at + 2 * n]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| i16::from_le_bytes(*b))
+                .collect();
+            at += 2 * n;
+            v
+        };
+        let feature_weights: Vec<i16> = i16s(rows * hidden);
+        let feature_biases: Vec<i16> = i16s(hidden);
+        let w2: Vec<i8> = data[at..at + nb * hidden * L2].iter().map(|&b| b as i8).collect();
+        at += nb * hidden * L2;
+        let mut f32s = |n: usize| {
+            let v: Vec<f32> = data[at..at + 4 * n]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
+                .collect();
+            at += 4 * n;
+            v
+        };
+        let b2 = f32s(nb * L2);
+        let w3 = f32s(nb * L3 * 2 * L2);
+        let b3 = f32s(nb * L3);
+        let w4 = f32s(nb * 2 * (L3 + 2 * L2));
+        let b4 = f32s(nb * 2);
+        Ok(Network {
+            hidden,
+            kings,
+            feature_weights,
+            feature_biases,
+            output_weights: Vec::new(),
+            output_biases: Vec::new(),
+            head: Some(Box::new(Head { w2, b2, w3, b3, w4, b4 })),
         })
     }
 
@@ -288,6 +415,9 @@ impl Network {
     }
 
     pub fn evaluate(&self, acc: &Accumulator, board: &Board) -> Eval {
+        if let Some(head) = &self.head {
+            return self.evaluate_nova(head, acc, board);
+        }
         let (h, b) = (self.hidden, bucket(board));
         // Both outputs share the activations, so each is computed once.
         let mut sums = [0i64; 2];
@@ -313,6 +443,51 @@ impl Network {
         };
         Eval { score: out(0).clamp(-MAX_EVAL, MAX_EVAL), uncertainty: out(1).clamp(0, 400) }
     }
+
+    /// Nova: pairwise product of each side's two halves, then the bucket's head.
+    fn evaluate_nova(&self, head: &Head, acc: &Accumulator, board: &Board) -> Eval {
+        let (h, b) = (self.hidden, nova_bucket(board));
+        let half = h / 2;
+        let w2 = &head.w2[b * h * L2..][..h * L2];
+        // L2 as integers: product (0 to 127) times weight, only where the product is not zero.
+        let mut y = [0i32; L2];
+        for (i, view) in [board.stm, !board.stm].into_iter().enumerate() {
+            let v = &acc.0[view.idx() * h..][..h];
+            let (lo, hi) = v.split_at(half);
+            for (j, (a, c)) in lo.iter().zip(hi).enumerate() {
+                let p = ((*a).clamp(0, QA as i16) as i32 * (*c).clamp(0, QA as i16) as i32) >> 9;
+                if p != 0 {
+                    let row: &[i8; L2] = w2[(i * half + j) * L2..][..L2].try_into().unwrap();
+                    for k in 0..L2 {
+                        y[k] += p * row[k] as i32;
+                    }
+                }
+            }
+        }
+        // L2's dual activation: clipped, and clipped squared.
+        let mut d = [0f32; 2 * L2];
+        let b2 = &head.b2[b * L2..][..L2];
+        for k in 0..L2 {
+            let c = (y[k] as f32 / (QP * QB as f32) + b2[k]).clamp(0.0, 1.0);
+            d[k] = c;
+            d[L2 + k] = c * c;
+        }
+        let mut z = [0f32; L3];
+        let (w3, b3) = (&head.w3[b * L3 * 2 * L2..][..L3 * 2 * L2], &head.b3[b * L3..][..L3]);
+        for (k, zk) in z.iter_mut().enumerate() {
+            let row = &w3[k * 2 * L2..][..2 * L2];
+            *zk = (row.iter().zip(&d).map(|(w, x)| w * x).sum::<f32>() + b3[k]).clamp(0.0, 1.0);
+        }
+        let n = L3 + 2 * L2;
+        let out = |o: usize| {
+            let row = &head.w4[(b * 2 + o) * n..][..n];
+            let s = row[..L3].iter().zip(&z).map(|(w, x)| w * x).sum::<f32>()
+                + row[L3..].iter().zip(&d).map(|(w, x)| w * x).sum::<f32>()
+                + head.b4[b * 2 + o];
+            (s * SCALE as f32).round() as i32
+        };
+        Eval { score: out(0).clamp(-MAX_EVAL, MAX_EVAL), uncertainty: out(1).clamp(0, 400) }
+    }
 }
 
 #[cfg(test)]
@@ -331,6 +506,7 @@ mod tests {
             feature_biases: v(16, 40),
             output_weights: v(64 * BUCKETS, 60),
             output_biases: vec![100; 2 * BUCKETS],
+            head: None,
         }
     }
 
@@ -363,6 +539,84 @@ mod tests {
         let board = Board::from_fen("8/8/8/8/8/8/1k6/6K1 w - - 0 1").unwrap();
         assert_eq!(king_slot(&board, Color::White), 1); // g1 mirrors to b1
         assert_eq!(king_slot(&board, Color::Black), 6 * 4 + 1); // b2 is b7 from Black's side
+    }
+
+    fn random_nova() -> Network {
+        let mut rng = Rng(5);
+        let mut i16s = |n: usize, m: usize| -> Vec<i16> {
+            (0..n).map(|_| rng.below(2 * m) as i16 - m as i16 + m as i16 / 2).collect()
+        };
+        let h = 32;
+        let fw = i16s(FEATURES * king_buckets(&NOVA_KINGS) * h, 60);
+        let fb = i16s(h, 60);
+        let mut rng = Rng(7);
+        let mut f = |n: usize| -> Vec<f32> {
+            (0..n).map(|_| rng.below(2000) as f32 / 1000.0 - 1.0).collect()
+        };
+        let nb = NOVA_BUCKETS;
+        let head = Head {
+            w2: f(nb * h * L2).iter().map(|x| (x * 100.0) as i8).collect(),
+            b2: f(nb * L2),
+            w3: f(nb * L3 * 2 * L2),
+            b3: f(nb * L3),
+            w4: f(nb * 2 * (L3 + 2 * L2)),
+            b4: f(nb * 2),
+        };
+        Network {
+            hidden: h,
+            kings: NOVA_KINGS,
+            feature_weights: fw,
+            feature_biases: fb,
+            output_weights: Vec::new(),
+            output_biases: Vec::new(),
+            head: Some(Box::new(head)),
+        }
+    }
+
+    #[test]
+    fn nova_files_round_trip_and_evaluate() {
+        let net = random_nova();
+        let back = Network::from_bytes(&net.to_bytes()).unwrap();
+        assert_eq!(net, back);
+        let mut bytes = net.to_bytes();
+        bytes.pop();
+        assert!(Network::from_bytes(&bytes).is_err());
+        let mut scores = std::collections::HashSet::new();
+        for fen in [
+            crate::board::START_FEN,
+            "8/8/4k3/8/8/8/4K3/Q7 w - - 0 1",
+            "8/8/4k3/8/8/8/4K3/7R b - - 0 1",
+        ] {
+            let board = Board::from_fen(fen).unwrap();
+            let e = back.evaluate(&back.refresh(&board), &board);
+            assert!(e.uncertainty >= 0 && e.score.abs() <= MAX_EVAL);
+            scores.insert(e.score);
+        }
+        assert!(scores.len() > 1, "different positions should score differently");
+    }
+
+    #[test]
+    fn nova_incremental_updates_match_refresh() {
+        let net = random_nova();
+        let mut rng = Rng(13);
+        let mut board =
+            Board::from_fen("r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1")
+                .unwrap();
+        let mut acc = net.refresh(&board);
+        let mut cache = RefreshCache::default();
+        for _ in 0..300 {
+            let moves = board.legal_moves();
+            if moves.is_empty() {
+                break;
+            }
+            let old = board;
+            board.make_move(moves[rng.below(moves.len())]);
+            let mut next = Accumulator::default();
+            net.update(&acc, &old, &board, &mut next, &mut cache);
+            acc = next;
+            assert_eq!(acc, net.refresh(&board));
+            assert_eq!(net.evaluate(&acc, &board), net.evaluate(&net.refresh(&board), &board));
+        }
     }
 
     #[test]
