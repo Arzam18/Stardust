@@ -79,26 +79,42 @@ function radio(id, items, key, note) {
     return b;
   }));
 }
+// Opponents as a list: logo, name, and their rating small and grey.
+function roster() {
+  $('arenaOpponents').replaceChildren(...data.opponents.map(o => {
+    const b = document.createElement('button');
+    b.title = o.note;
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-checked', chosen.id === o.id);
+    b.innerHTML = badge(o) + '<span class="name"></span><small></small>';
+    b.querySelector('.name').textContent = o.name;
+    b.querySelector('small').textContent = o.rating ?? '';
+    b.onclick = () => { chosen.id = o.id; setup(); draw(); };
+    return b;
+  }));
+}
 function setup() {
   chosen.id ??= data.opponents.find(o => o.id === 'stockfish')?.id ?? data.opponents[0]?.id;
-  radio('arenaOpponents', data.opponents.map(o => [o.id, o.name, o.note]), 'id');
+  roster();
   radio('arenaTimes', TIMES, 'ms');
   radio('arenaGames', GAMES.map(n => [n, String(n)]), 'games');
   $('arenaHint').hidden = data.opponents.length > 0;
 }
 const current = () => watched >= 0 ? data.games[watched] : { start: data.start, moves: data.moves, white: data.white };
-// Opponents with a picture of their own, by the start of their name.
-const logo = name => ['Stockfish', 'Reckless', 'Lc0'].find(n => name.toLowerCase().startsWith(n.toLowerCase()))?.toLowerCase();
+// Opponents with a picture of their own; the rest get their initial.
+const LOGOS = ['stockfish', 'reckless', 'lc0'];
+const badge = o => LOGOS.includes(o?.id)
+  ? `<img class="pfp logo" src="/${o.id}.png" alt="">`
+  : `<span class="pfp engine" aria-hidden="true">${(o?.name ?? '?')[0]}</span>`;
 function strip(id, stardust, points) {
   // Before a match, the opponent that is picked.
   const picked = data.opponents.find(o => o.id === chosen.id)?.name;
   const name = ($('arenaSetup').hidden ? data.opponent : picked) || 'Opponent';
-  $(id).innerHTML = stardust
-    ? '<img class="pfp" src="/avatar.png" alt=""><div class="id"><span class="who">Stardust (3250)</span></div>'
-    : logo(name)
-    ? `<img class="pfp logo" src="/${logo(name)}.png" alt=""><div class="id"><span class="who"></span></div>`
-    : '<span class="pfp engine" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg></span><div class="id"><span class="who"></span></div>';
-  if (!stardust) $(id).querySelector('.who').textContent = name;
+  const o = data.opponents.find(o => o.name === name);
+  $(id).innerHTML = (stardust ? '<img class="pfp" src="/avatar.png" alt="">' : badge(o))
+    + '<div class="id"><span class="who"></span><small class="elo"></small></div>';
+  $(id).querySelector('.who').textContent = stardust ? 'Stardust' : name;
+  $(id).querySelector('.elo').textContent = stardust ? 3250 : o?.rating ?? '';
   const score = document.createElement('span');
   score.className = 'clock';
   score.textContent = points;

@@ -452,6 +452,8 @@ pub struct Opponent {
     pub id: String,
     pub name: String,
     pub note: String,
+    /// CCRL 40/15 rating on one CPU, when there is one.
+    pub rating: Option<u32>,
     /// None is Stardust's own first version, with the hand-written evaluation.
     pub spec: Option<Spec>,
 }
@@ -476,15 +478,16 @@ pub fn find_opponents(extra: &[String]) -> Vec<Opponent> {
         ("stormphrax", "Stormphrax", Some(3607), "Stormphrax 8.0.0"),
         ("obsidian", "Obsidian", Some(3605), "Obsidian 16.0"),
         ("berserk", "Berserk", Some(3601), "Berserk 14"),
-        ("lc0", "Lc0", None, "Leela Chess Zero on the CPU; not rated on CCRL with this network"),
+        ("lc0", "Leela", Some(3323), "Leela Chess Zero (Lc0) on the CPU; rating of Lc0 0.28.2, its newest one-CPU CCRL entry"),
     ];
     let mut list = Vec::new();
     for (id, name, rating, note) in known {
         if let Some(path) = find_program(id) {
             list.push(Opponent {
                 id: id.into(),
-                name: rating.map_or(name.to_string(), |r| format!("{name} ({r})")),
+                name: name.into(),
                 note: note.into(),
+                rating,
                 spec: Some(Spec { path, options: vec![("Threads".into(), "1".into())] }),
             });
         }
@@ -496,6 +499,7 @@ pub fn find_opponents(extra: &[String]) -> Vec<Opponent> {
             id: format!("extra-{i}"),
             name,
             note: "Added on the command line".into(),
+            rating: None,
             spec: Some(Spec { path, options: Vec::new() }),
         });
     }
@@ -668,7 +672,8 @@ impl Arena {
             .iter()
             .map(|o| {
                 let (id, name, note) = (quote(&o.id), quote(&o.name), quote(&o.note));
-                format!("{{\"id\":{id},\"name\":{name},\"note\":{note}}}")
+                let rating = o.rating.map_or("null".into(), |r| r.to_string());
+                format!("{{\"id\":{id},\"name\":{name},\"note\":{note},\"rating\":{rating}}}")
             })
             .collect();
         format!(
