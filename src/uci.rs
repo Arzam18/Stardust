@@ -53,7 +53,8 @@ struct Uci {
 }
 
 pub fn run() {
-    let searcher = Searcher::new(256, Evaluator::builtin());
+    let mut searcher = Searcher::new(256, Evaluator::builtin());
+    crate::variant::apply(&mut searcher);
     let mut uci = Uci {
         board: Board::startpos(),
         keys: Vec::new(),
@@ -69,7 +70,7 @@ pub fn run() {
         let words: Vec<&str> = line.split_whitespace().collect();
         match words.first().copied().unwrap_or("") {
             "uci" => {
-                say(concat!("id name Stardust ", env!("CARGO_PKG_VERSION")));
+                say(&format!("id name {} {}", crate::variant::name(), env!("CARGO_PKG_VERSION")));
                 say("id author farilyaz");
                 say("option name Hash type spin default 256 min 1 max 65536");
                 say("option name Threads type spin default 1 min 1 max 256");
@@ -78,7 +79,10 @@ pub fn run() {
                 say("option name UCI_Chess960 type check default false");
                 say("option name EvalFile type string default <empty>");
                 say("option name WorthFile type string default <empty>");
-                say("option name WorthMode type spin default 0 min 0 max 6");
+                say(&format!(
+                    "option name WorthMode type spin default {} min 0 max 6",
+                    crate::variant::default_worth_mode()
+                ));
                 say("option name WorthPruneDepth type spin default 4 min 0 max 64");
                 say("option name PruningFile type string default <empty>");
                 say("option name SyzygyPath type string default <empty>");
@@ -164,8 +168,13 @@ impl Uci {
                 path => Pruning::load(path),
             }
             .map(|p| s.pruning = p),
-            "worthfile" if unset || value.eq_ignore_ascii_case("none") => {
+            "worthfile" if value.eq_ignore_ascii_case("none") => {
                 s.worth = None;
+                Ok(())
+            }
+            // Unset: back to the built-in pruner (StarWanderer) or none (Stardust).
+            "worthfile" if unset => {
+                s.worth = crate::variant::is_wanderer().then(crate::variant::builtin_pruner);
                 Ok(())
             }
             "worthmode" => value

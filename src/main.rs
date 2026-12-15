@@ -42,7 +42,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
 
 type CliResult = Result<(), String>;
 
-fn main() {
+pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or(&[]);
     let result = match args.first().map(String::as_str) {
@@ -389,6 +389,7 @@ fn bench() {
     for fen in FENS {
         let board = Board::from_fen(fen).expect("bench FEN is valid");
         let mut s = Searcher::new(16, Evaluator::builtin());
+        stardust::variant::apply(&mut s);
         let limits = Limits { depth: Some(12), ..Default::default() };
         nodes += s.search(&board, &[], limits, |_| {}).nodes;
     }

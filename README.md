@@ -14,10 +14,14 @@
 
 ---
 
-Stardust is two neural networks working together:
+One codebase builds two engines, so the project is never locked into one style of search:
 
-- **The evaluator** (NNUE, 1024 neurons per side) scores each position and estimates its own error.
-- **The search-worthiness network** (the move pruner) looks at the position after each candidate move and answers yes or no: is this move worth exploring? Moves it rejects are not searched at all; moves it keeps, including sacrifices the evaluator scores badly, get the full search. It learns from what a depth-16 search says about every legal move.
+| Engine | Pruning | For |
+|:---|:---|:---|
+| **Stardust** (`stardust`) | hand-written rules, tuned by self-play | speed: bullet, blitz, rating lists. The dependable one. |
+| **StarWanderer** (`starwanderer`) | the hand-written rules **plus a learned move pruner** | the research engine. Experimental: so far it is weaker than Stardust. |
+
+Both use **the evaluator**, a neural network (NNUE, 1024 neurons per side) that scores each position and estimates its own error. StarWanderer adds **the search-worthiness network**, the move pruner: it looks at the position after each candidate move and answers yes or no, is this move worth exploring? Moves it rejects are not searched at all; moves it keeps, including sacrifices the evaluator scores badly, get the full search. It learns from what a depth-16 search says about every legal move ([paper](PAPER.md)). If the experiment fails, Stardust is unaffected.
 
 Every training position is scored by Stardust itself, from its own games and from human games on Lichess. No other engine's evaluations are used.
 
@@ -54,6 +58,8 @@ Add `RUSTFLAGS="-C target-cpu=native"` in front for a faster build tuned to your
 **Windows**, or by hand: download the archive for your platform from [Releases](https://github.com/farilyaz/Stardust/releases/latest). On x86-64, pick the `avx2` build if your CPU has AVX2 (most from 2015 on).
 
 Check it works with `stardust bench`, which prints the node count and speed.
+
+Both engines build from the same source: `cargo build --release` makes `target/release/stardust` and `target/release/starwanderer`, and `cargo install` installs both. StarWanderer takes the same commands and options; `setoption name WorthFile value none` turns its pruner off, which makes it play exactly like Stardust.
 
 ## Use it
 
