@@ -79,6 +79,7 @@ function radio(id, items, key, note) {
     return b;
   }));
 }
+const elo = r => r ? `${r} Elo` : '';
 // Opponents as a list: logo, name, and their rating small and grey.
 function roster() {
   $('arenaOpponents').replaceChildren(...data.opponents.map(o => {
@@ -114,7 +115,7 @@ function strip(id, stardust, points) {
   $(id).innerHTML = (stardust ? '<img class="pfp" src="/avatar.png" alt="">' : badge(o))
     + '<div class="id"><span class="who"></span><small class="elo"></small></div>';
   $(id).querySelector('.who').textContent = stardust ? 'Stardust' : name;
-  $(id).querySelector('.elo').textContent = stardust ? 3250 : o?.rating ?? '';
+  $(id).querySelector('.elo').textContent = elo(stardust ? 3250 : o?.rating);
   const score = document.createElement('span');
   score.className = 'clock';
   score.textContent = points;

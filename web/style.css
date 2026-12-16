@@ -206,7 +206,7 @@ aside h3 { font-size: 11px; font-weight: 800; letter-spacing: .16em; text-transf
 #arenaOpponents button:hover { background: var(--raised); color: var(--text); }
 #arenaOpponents [aria-checked=true] { background: var(--raised); color: var(--text); box-shadow: inset 3px 0 var(--accent); }
 #arenaOpponents .pfp { width: 28px; height: 28px; font-size: 13px; }
-#arenaOpponents .name { flex: 1; } #arenaOpponents small { color: var(--muted); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+#arenaOpponents .name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } #arenaOpponents small { flex: none; white-space: nowrap; color: var(--muted); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .choices.seg { gap: 0; background: var(--deep); padding: 3px; border-radius: 4px; }
 .choices.seg button { height: 34px; background: none; clip-path: none; box-shadow: none; border-radius: 3px; font-size: 13px; }
 .choices.seg button:hover:not([aria-checked=true]) { color: var(--text); }
