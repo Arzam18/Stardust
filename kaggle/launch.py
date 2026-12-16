@@ -120,15 +120,17 @@ elif what == "leela":
     push(f"stardust-leela-{n}", f"stardust-leela-{n}",
          notebook("leela.ipynb", {"N": n, "REPO": repo, "FILE": file}), gpu=False)
 elif what == "nova":
-    # Round r continues round r-1's network (its notebook output) on the months given.
-    hours = float(sys.argv[2]) if len(sys.argv) > 2 else 8.5
+    # nova HOURS ROUND [FROM]: round r continues round FROM's network (default r-1).
+    # Keep runs to 2-3 hours and check each before the next.
+    hours = float(sys.argv[2]) if len(sys.argv) > 2 else 3
     r = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+    src = int(sys.argv[4]) if len(sys.argv) > 4 else r - 1
     slug = lambda r: "stardust-nova-train" + ("" if r == 1 else f"-{r}")
     settings = {"HOURS": hours}
     if r > 1:
-        settings.update(MONTHS="apr feb jun mar may jan", KEEP=4, LR=0.0003)
+        settings.update(MONTHS="apr jun feb mar may jan", KEEP=4, LR=0.0004, CONVERTERS=3)
     push(slug(r), slug(r), notebook("nova.ipynb", settings), gpu=True,
-         kernels=[f"{USER}/{slug(r - 1)}"] if r > 1 else [])
+         kernels=[f"{USER}/{slug(src)}"] if r > 1 else [])
 elif what == "tune":
     # tune [KERNEL]: tune for the nova-1024.nnue in that notebook's output (e.g. stardust-nova-train)
     src = sys.argv[2] if len(sys.argv) > 2 else ""

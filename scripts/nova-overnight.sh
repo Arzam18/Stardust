@@ -52,7 +52,7 @@ log "downloaded $(du -h "$first" | cut -f1) $first"
 
 # The score scale: the installed network's loss is lowest where Leela's units match ours.
 if [ "$SCALE" = 0 ]; then
-  best=""; for s in 150 200 250 300 375 450 550; do
+  best=""; for s in 300 400 500 600 700 850 1000; do
     ( "$BT" "$first" --scale $s --keep 64 --limit 300000 2>/dev/null \
         | "$SD" convert --data - --out "$WORK/cal-$s.bin" >/dev/null
       "$SD" nnue-loss --net nets/stardust.nnue --data "$WORK/cal-$s.bin" --count 150000 --threads 1 \
