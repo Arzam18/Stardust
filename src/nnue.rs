@@ -484,20 +484,7 @@ impl Network {
         // First the indices of the non-zero products, without branching on each byte.
         // Products are at most 127, so adding 0x7F to a byte sets its top bit exactly when it is
         // not zero, with no carry into the next byte. Blocks of eight zeros cost one test.
-        let mut y = [0i32; L2];
-        for (blk, chunk) in prods[..h].chunks_exact(8).enumerate() {
-            let v = u64::from_le_bytes(chunk.try_into().unwrap());
-            let mut m = v.wrapping_add(0x7F7F_7F7F_7F7F_7F7F) & 0x8080_8080_8080_8080;
-            while m != 0 {
-                let i = blk * 8 + (m.trailing_zeros() / 8) as usize;
-                m &= m - 1;
-                let p = prods[i] as i32;
-                let r: &[i8; L2] = w2[i * L2..][..L2].try_into().unwrap();
-                for k in 0..L2 {
-                    y[k] += p * r[k] as i32;
-                }
-            }
-        }
+        let y = sparse_l2(&prods[..h], w2);
         // L2's dual activation: clipped, and clipped squared.
         let mut d = [0f32; 2 * L2];
         let b2 = &head.b2[b * L2..][..L2];
@@ -534,6 +521,54 @@ impl Network {
         };
         Eval { score: out(0).clamp(-MAX_EVAL, MAX_EVAL), uncertainty: out(1).clamp(0, 400) }
     }
+}
+
+/// Nova's second layer: the sum over non-zero products p of p times that input's 16 weights.
+#[inline]
+fn sparse_l2(prods: &[u8], w2: &[i8]) -> [i32; L2] {
+    let mut y = [0i32; L2];
+    #[cfg(target_arch = "aarch64")]
+    // SAFETY: NEON is always present on aarch64; i < prods.len() and w2 holds prods.len() rows
+    // of L2 = 16 weights, so every 16-byte load stays inside w2.
+    unsafe {
+        use std::arch::aarch64::*;
+        debug_assert!(w2.len() >= prods.len() * L2);
+        let mut acc = [vdupq_n_s32(0); 4];
+        for (blk, chunk) in prods.chunks_exact(8).enumerate() {
+            let v = u64::from_le_bytes(chunk.try_into().unwrap());
+            let mut m = v.wrapping_add(0x7F7F_7F7F_7F7F_7F7F) & 0x8080_8080_8080_8080;
+            while m != 0 {
+                let i = blk * 8 + (m.trailing_zeros() / 8) as usize;
+                m &= m - 1;
+                let p = *prods.get_unchecked(i) as i16;
+                let w = vld1q_s8(w2.as_ptr().add(i * L2));
+                // p <= 127 and |w| <= 128, so each product fits in 16 bits.
+                let lo = vmulq_n_s16(vmovl_s8(vget_low_s8(w)), p);
+                let hi = vmulq_n_s16(vmovl_high_s8(w), p);
+                acc[0] = vaddw_s16(acc[0], vget_low_s16(lo));
+                acc[1] = vaddw_high_s16(acc[1], lo);
+                acc[2] = vaddw_s16(acc[2], vget_low_s16(hi));
+                acc[3] = vaddw_high_s16(acc[3], hi);
+            }
+        }
+        for (j, a) in acc.iter().enumerate() {
+            vst1q_s32(y.as_mut_ptr().add(4 * j), *a);
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    for (blk, chunk) in prods.chunks_exact(8).enumerate() {
+        let v = u64::from_le_bytes(chunk.try_into().unwrap());
+        let mut m = v.wrapping_add(0x7F7F_7F7F_7F7F_7F7F) & 0x8080_8080_8080_8080;
+        while m != 0 {
+            let i = blk * 8 + (m.trailing_zeros() / 8) as usize;
+            m &= m - 1;
+            let p = prods[i] as i32;
+            for (k, yk) in y.iter_mut().enumerate() {
+                *yk += p * w2[i * L2 + k] as i32;
+            }
+        }
+    }
+    y
 }
 
 /// Nova's pairwise products: clamp both to 0..=QA, multiply, shift down to 0..=127.
