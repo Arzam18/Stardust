@@ -4,7 +4,7 @@ use crate::board::{Board, START_FEN};
 use crate::eval::Evaluator;
 use crate::game;
 use crate::search::{mate_in, Limits, Searcher, DEFAULT_MOVE_OVERHEAD_MS};
-use crate::selfplay::{random_opening, Tally};
+use crate::selfplay::{book_opening, Tally};
 use crate::types::*;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -374,17 +374,17 @@ pub fn versus(a: &Spec, b: &Spec, o: &VersusOptions) -> Result<Tally, String> {
     let tally = Mutex::new(Tally::default());
     std::thread::scope(|scope| {
         let workers: Vec<_> = (0..o.threads as u64)
-            .map(|t| {
+            .map(|_| {
                 let (next, done, tally) = (&next, &done, &tally);
                 scope.spawn(move || -> Result<(), String> {
-                    let mut rng = Rng(o.seed.wrapping_mul(1_000_003).wrapping_add(t));
-                    let mut checker = Searcher::new(1, Evaluator::Classic);
                     let mut pa = Player::External(UciEngine::start(&a.path, &a.options)?);
                     let mut pb = Player::External(UciEngine::start(&b.path, &b.options)?);
-                    while !done.load(Ordering::Relaxed)
-                        && next.fetch_add(1, Ordering::Relaxed) < o.pairs
-                    {
-                        let opening = random_opening(&mut rng, &mut checker, 120);
+                    while !done.load(Ordering::Relaxed) {
+                        let pair = next.fetch_add(1, Ordering::Relaxed);
+                        if pair >= o.pairs {
+                            break;
+                        }
+                        let opening = book_opening(pair + o.seed as usize);
                         let mut results = [0.0; 2];
                         for (r, a_white) in results.iter_mut().zip([true, false]) {
                             pa.new_game()?;
@@ -621,14 +621,12 @@ impl Arena {
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.as_nanos() as u64);
-        let mut rng = Rng(seed);
-        let mut checker = Searcher::new(1, Evaluator::Classic);
         let mut opening = Board::startpos();
         for n in 0..games {
             let white = n % 2 == 0;
             // Each opening is played once with either colour.
             if white {
-                opening = random_opening(&mut rng, &mut checker, 80);
+                opening = book_opening(seed as usize % 1000 + n / 2);
             }
             us.new_game()?;
             them.new_game()?;

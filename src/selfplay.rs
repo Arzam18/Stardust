@@ -10,7 +10,32 @@ use std::io::{BufWriter, Write};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+/// Well-known openings (`name: uci moves` per line), played in turn by every match.
+const BOOK: &str = include_str!("../books/openings.txt");
+
+fn book_lines() -> impl Iterator<Item = &'static str> {
+    BOOK.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'))
+}
+
+/// The number of openings in the book.
+pub fn book_len() -> usize {
+    book_lines().count()
+}
+
+/// Opening `n` of the book, wrapping around; pair `n` of a match plays it with both colours.
+pub fn book_opening(n: usize) -> Board {
+    let line = book_lines().nth(n % book_len()).expect("the book is not empty");
+    let moves = line.split_once(':').map_or(line, |(_, m)| m);
+    let mut board = Board::startpos();
+    for m in moves.split_whitespace() {
+        let mv = board.parse_uci(m).unwrap_or_else(|| panic!("illegal book move {m} in {line}"));
+        board.make_move(mv);
+    }
+    board
+}
+
 /// A position after a few random moves that is neither over nor lopsided.
+/// Used only for training-data variety; matches start from the book.
 pub fn random_opening(rng: &mut Rng, check: &mut Searcher, limit: i32) -> Board {
     loop {
         let mut board = Board::startpos();
@@ -277,16 +302,16 @@ pub fn run_match(a: &Player, b: &Player, o: &MatchOptions) -> Tally {
     let (next, done) = (AtomicUsize::new(0), AtomicBool::new(false));
     let tally = Mutex::new(Tally::default());
     std::thread::scope(|scope| {
-        for t in 0..o.threads as u64 {
+        for _ in 0..o.threads as u64 {
             let (next, done, tally) = (&next, &done, &tally);
             scope.spawn(move || {
-                let mut rng = Rng(o.seed.wrapping_mul(1_000_003).wrapping_add(t));
                 let (mut sa, mut sb) = (a.searcher(), b.searcher());
-                let mut checker = Searcher::new(1, Evaluator::Classic);
-                while !done.load(Ordering::Relaxed)
-                    && next.fetch_add(1, Ordering::Relaxed) < o.pairs
-                {
-                    let opening = random_opening(&mut rng, &mut checker, 120);
+                while !done.load(Ordering::Relaxed) {
+                    let pair = next.fetch_add(1, Ordering::Relaxed);
+                    if pair >= o.pairs {
+                        break;
+                    }
+                    let opening = book_opening(pair + o.seed as usize);
                     let mut results = [0.0; 2];
                     for (r, a_white) in results.iter_mut().zip([true, false]) {
                         sa.clear();
@@ -328,15 +353,18 @@ pub fn learn_pruning(o: &DataOptions, start: Pruning, rate: f32) -> std::io::Res
                     let mut rng = Rng(o.seed.wrapping_mul(1_000_003).wrapping_add(t));
                     let mut a = Searcher::new(4, o.evaluator.clone());
                     let mut b = Searcher::new(4, o.evaluator.clone());
-                    let mut checker = Searcher::new(1, Evaluator::Classic);
                     let limits = Limits { nodes: Some(o.nodes), ..Default::default() };
-                    while next.fetch_add(1, Ordering::Relaxed) < o.games {
+                    loop {
+                        let game = next.fetch_add(1, Ordering::Relaxed);
+                        if game >= o.games {
+                            break;
+                        }
                         let nudge: [f32; WEIGHTS] =
                             std::array::from_fn(|_| if rng.below(2) == 0 { 1.0 } else { -1.0 });
                         let w = best.lock().unwrap().0 .0;
                         a.pruning = Pruning(std::array::from_fn(|i| w[i] + nudge[i]));
                         b.pruning = Pruning(std::array::from_fn(|i| w[i] - nudge[i]));
-                        let opening = random_opening(&mut rng, &mut checker, 120);
+                        let opening = book_opening(game);
                         let mut result = 0.0;
                         for a_white in [true, false] {
                             a.clear();
@@ -423,5 +451,18 @@ mod tests {
         assert!(even.elo().0.abs() < 1e-6 && even.llr(0.0, 10.0) < 0.0);
         let better = Tally { pairs: [0, 100, 300, 300, 50], ..Default::default() };
         assert!(better.elo().0 > 20.0 && better.llr(0.0, 10.0) > 2.9);
+    }
+}
+
+#[cfg(test)]
+mod book_tests {
+    use super::*;
+
+    #[test]
+    fn every_book_line_is_legal() {
+        assert!(book_len() >= 40);
+        for n in 0..book_len() {
+            assert!(!book_opening(n).legal_moves().is_empty());
+        }
     }
 }
