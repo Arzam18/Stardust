@@ -138,3 +138,22 @@ The issue tracker on GitHub lists open work with what "done" means. The main thr
 - **Data:** toward a billion positions from self-play and Stardust-scored Lichess games (issue #5).
 - **Time management** for long games (issue #2).
 - **Anchored rating** against CCRL-rated engines (issue #13) before announcing improvements.
+
+## Ideas and propositions (not started)
+
+Proposals only, recorded on 2026-12-16 at the author's request. **Do not implement any of these without the author's go-ahead.** The common thread: several tiny networks (about 128–256 neurons each) working together instead of one wide one. Accumulator updates cost in proportion to total width, so a team of tiny nets, of which only some are updated per move, can buy back depth.
+
+| # | Idea | How it works | Speed | Why it might help |
+|---|---|---|---|---|
+| 1 | Phase specialists | One tiny net per kind of position (opening and middlegame, simplified middlegame, endgame), chosen by piece count; only the one in charge is evaluated and updated, refreshed when the phase changes | about 4–5× fewer updates than the 1024 | each net learns a narrower job; captures change the phase rarely along a line |
+| 2 | Team by feature | Separate tiny nets for pieces, pawn structure and king safety (attacks on the king zone), outputs summed like classical terms | pawn net cached by pawn hash, nearly free | a learned version of the material / pawns / king-safety split |
+| 3 | Disagreement as doubt | 2–3 tiny nets on the same inputs, trained apart; average them, use their spread as uncertainty in the margins | slower; use only where it decides search effort | deep-ensemble spread is a well-tested uncertainty estimate; compare with the uncertainty head and \|correction\| |
+| 4 | Cascade | A tiny net everywhere; a second tiny net only near the search window or when the first is unsure | close to the tiny net's cost | spends evaluation effort only where it can change a decision |
+| 5 | Gated mixture of experts | A very small gate net picks the top expert (or two) per position, instead of a fixed piece-count rule | close to one expert's cost if top-1 | lets the data decide the specialisation |
+| 6 | Learned corrector | A tiny net trained on the main net's error (boosting), from material, pawns and king positions | cheap; can be cached | a learned form of correction history |
+| 7 | Board-region nets with shared weights | One tiny net applied to each quadrant or king side, shared weights, outputs summed | small | weight sharing means more training signal per weight: data efficiency |
+| 8 | Distil Nova into tiny nets | Use Nova as the teacher for the tiny nets | n/a (training only) | turns Nova's training into Elo without its slow head |
+| 9 | Hard-example second net | Train net 2 mainly on positions net 1 gets most wrong (see issue #43), and add or route to it | as 4 or 5 | each net covers the other's blind spots |
+| 10 | Endgame specialist for 8–12 pieces | A tiny net trained on positions near the tablebase range, with tablebase-derived labels where possible | as 1 | Syzygy covers 7 pieces and fewer; the step just above is where small engines misjudge |
+
+First test, when the author asks for one: idea 1 (three 256-wide specialists on the Leela data) against the 1024 on held-out loss, nodes per second and depth on the same positions, then 60+0.6 games against Stardust 1.0.
