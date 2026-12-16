@@ -99,9 +99,9 @@ for ((c = 0; c < CONVERTERS; c++)); do
     done ) &
 done
 
-# Train from the old network's first layer; the head starts fresh.
+# Train from INIT: a Nova file continues it; an SDNNUE03 file gives only the first layer.
 log "training"
-python3 kaggle/train_gpu.py --arch nova --hidden 1024 --init nets/stardust.nnue \
+python3 kaggle/train_gpu.py --arch nova --hidden 1024 --init "${INIT:-nets/stardust.nnue}" \
   --watch "$WORK/shards/*.bin" --epoch-positions "$EPOCH" --hours "$HOURS" \
   --lr "$LR" --batch "$BATCH" --patience 1000 --threads "$THREADS" --out "$OUT" \
   2>&1 | tee -a "$WORK/logs/train.txt"
