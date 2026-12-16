@@ -66,3 +66,26 @@ fn respects_node_limit() {
     let r = s.search(&Board::startpos(), &[], limits, |_| {});
     assert!(r.nodes <= 5001 && !r.best.is_none());
 }
+
+#[test]
+fn searchmoves_restricts_the_root() {
+    // Winning the queen with e3d5 is best, but only the king moves may be searched.
+    let board = Board::from_fen("4k3/8/8/3q4/8/4N3/8/4K3 w - - 0 1").unwrap();
+    let allowed: Vec<_> = ["e1f1", "e1f2"].iter().map(|m| board.parse_uci(m).unwrap()).collect();
+    let mut s = Searcher::new(8, Evaluator::Classic);
+    let limits = Limits { depth: Some(6), searchmoves: allowed.clone(), ..Default::default() };
+    let r = s.search(&board, &[], limits, |_| {});
+    assert!(allowed.contains(&r.best), "best move {:?} is not in searchmoves", r.best);
+}
+
+#[test]
+fn stops_once_the_requested_mate_is_found() {
+    let board =
+        Board::from_fen("r2qkb1r/pp2nppp/3p4/2pNN1B1/2BnP3/3P4/PPP2PPP/R2bK2R w KQkq - 1 1")
+            .unwrap();
+    let mut s = Searcher::new(8, Evaluator::Classic);
+    let limits = Limits { mate: Some(2), ..Default::default() };
+    let r = s.search(&board, &[], limits, |_| {});
+    assert_eq!(mate_in(r.score), Some(2));
+    assert!(r.depth < 20, "search went on to depth {} after finding the mate", r.depth);
+}
