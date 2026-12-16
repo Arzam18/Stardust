@@ -130,7 +130,10 @@ elif what == "nova":
     push(slug(r), slug(r), notebook("nova.ipynb", settings), gpu=True,
          kernels=[f"{USER}/{slug(r - 1)}"] if r > 1 else [])
 elif what == "tune":
-    push("stardust-tune", "stardust-tune", notebook("tune.ipynb", {}), gpu=False)
+    # tune [KERNEL]: tune for the nova-1024.nnue in that notebook's output (e.g. stardust-nova-train)
+    src = sys.argv[2] if len(sys.argv) > 2 else ""
+    push("stardust-tune" + ("-nova" if src else ""), "stardust-tune" + ("-nova" if src else ""),
+         notebook("tune.ipynb", {}), gpu=False, kernels=[f"{USER}/{src}"] if src else [])
 elif what == "worth":
     for seed in sys.argv[2:] or ["1"]:
         push(f"stardust-worth-{seed}", f"stardust-worth-{seed}",
