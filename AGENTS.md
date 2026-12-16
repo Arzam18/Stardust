@@ -157,3 +157,35 @@ Proposals only, recorded on 2026-12-16 at the author's request. **Do not impleme
 | 10 | Endgame specialist for 8–12 pieces | A tiny net trained on positions near the tablebase range, with tablebase-derived labels where possible | as 1 | Syzygy covers 7 pieces and fewer; the step just above is where small engines misjudge |
 
 First test, when the author asks for one: idea 1 (three 256-wide specialists on the Leela data) against the 1024 on held-out loss, nodes per second and depth on the same positions, then 60+0.6 games against Stardust 1.0.
+
+### From other games
+
+| # | Idea | Where it comes from | Chess version |
+|---|---|---|---|
+| 11 | N-tuple pattern tables | Logistello (Othello) and 2048 / Connect-4 programs: many small lookup tables, each indexed by the contents of a fixed group of squares, one set of tables per game stage | tables over pawn chains, king shelters and files, summed; a lookup is faster than any network and could be the "pieces team" of idea 2 |
+| 12 | Learning from later positions (TD(λ)) | TD-Gammon (backgammon) | train each position towards the evaluation a few moves later in the game, mixed with the result, instead of the result alone |
+| 13 | Auxiliary targets | KataGo (Go): ownership and final-score heads made training several times more data-efficient | predict which side controls each square, whether a pawn promotes, the material change over the next plies (issue #42) |
+| 14 | Pessimistic leaf with several opponents | Pluribus (poker): leaves are valued against several continuation strategies, not one | score a quiet leaf as the minimum over two tiny nets (or the main net and a pessimistic one), at critical nodes only |
+| 15 | Guaranteed structures | Hex programs' "virtual connections", proven before search | detect proven patterns (unstoppable passed pawn, known fortress, wrong-bishop draw) and return or clamp the score before searching |
+| 16 | Exploiter training | AlphaStar's league (StarCraft): agents trained only to beat the main one | search for positions where our eval is most wrong (against a deeper search or Leela's score) and add them to training (issue #43) |
+| 17 | Mate prover inside search | Shogi engines' df-pn mate search (issue #40) | a bounded proof-number probe at nodes with forcing moves |
+| 18 | Solved data as the teacher | Chinook (checkers) endgame databases | train the endgame specialist on tablebase results (issue #44) |
+
+### From large-model (LLM) work
+
+| # | Idea | LLM origin | Chess version |
+|---|---|---|---|
+| 19 | Sparse mixture of experts with a balancing loss | MoE language models (top-1 or top-2 routing) | the gated team of idea 5, with a loss that keeps every expert in use |
+| 20 | Speculative search | Speculative decoding: a small model drafts, the big one checks | a tiny net searches a few plies ahead to propose the best move and order moves; the main search verifies |
+| 21 | Early exit | Mixture-of-depths and early-exit transformers | skip the hidden layers when the first output is already far outside the window |
+| 22 | Very low-bit weights | BitNet-style 1.58-bit and int4 models; quantization-aware training | ternary or int4 first-layer weights: a smaller cache footprint and faster accumulator updates |
+| 23 | Pruning dead neurons | Lottery-ticket and structured-pruning work | measure how often each of the 1024 neurons fires and drop the rarely used ones, then fine-tune: a narrower, faster net with the same loss |
+| 24 | Low-rank adapters | LoRA | one shared base net plus a tiny low-rank adapter per phase: specialists at almost no extra size |
+| 25 | Compute-optimal size | Chinchilla scaling laws; Jones (2021) on board games | a small sweep of widths against data size to pick the width our data can actually fill |
+| 26 | Weight averaging | EMA, stochastic weight averaging, model soups | average the weights of the last epochs, or of runs started differently; free accuracy at no inference cost |
+| 27 | Learning from comparisons | Preference learning (Bradley-Terry, as in RLHF reward models) | train on "after move A is better than after move B" pairs from searches, alongside scores |
+| 28 | Self-supervised pretraining | BERT-style masked prediction | pretrain the first layer to predict hidden pieces in unlabelled positions, then fine-tune on scores: more data efficiency |
+| 29 | Data quality over quantity | Filtering and deduplicating web data (issue #20) | drop duplicate, trivial and badly scored Leela positions before training |
+| 30 | More thinking where it is hard | Test-time compute in reasoning models | spend extra time when the eval is uncertain or the best move keeps changing (issue #39) |
+
+The ideas that would cost the least to test: 23 (drop rarely used neurons), 26 (weight averaging), 29 (data filtering) and 11 (pattern tables for pawns).
