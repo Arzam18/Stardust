@@ -212,7 +212,7 @@ aside h3 { font-size: 11px; font-weight: 800; letter-spacing: .16em; text-transf
 .choices.seg button:hover:not([aria-checked=true]) { color: var(--text); }
 .choices.seg [aria-checked=true] { background: var(--raised); color: var(--text); box-shadow: none; }
 .choices.seg [aria-checked=true]:hover { background: var(--raised) !important; }
-.id .elo { color: var(--muted); font-size: 11px; font-weight: 500; line-height: 14px; } .id .elo:empty { display: none; }
+
 #arenaMatch { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #arenaScore { padding: 16px 16px 12px; text-align: center; } #arenaScore p { color: var(--soft); font-size: 12px; margin-top: 8px; }
 .wdl { display: flex; height: 8px; overflow: hidden; background: var(--raised); margin-top: 8px; } .wdl .w { background: var(--good); } .wdl .d { background: repeating-conic-gradient(var(--muted) 0 25%, #0000 0 50%) 0 0 / 8px 8px; } .wdl .l { background: var(--bad); }

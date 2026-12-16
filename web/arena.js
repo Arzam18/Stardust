@@ -79,7 +79,6 @@ function radio(id, items, key, note) {
     return b;
   }));
 }
-const elo = r => r ? `${r} Elo` : '';
 // Opponents as a list: logo, name, and their rating small and grey.
 function roster() {
   $('arenaOpponents').replaceChildren(...data.opponents.map(o => {
@@ -108,14 +107,13 @@ const badge = o => LOGOS.includes(o?.id.split('-')[0])
   ? `<img class="pfp logo" src="/${o.id.split('-')[0]}.png" alt="">`
   : `<span class="pfp engine" aria-hidden="true">${(o?.name ?? '?')[0]}</span>`;
 function strip(id, stardust, points) {
-  // Before a match, the opponent that is picked.
-  const picked = data.opponents.find(o => o.id === chosen.id)?.name;
-  const name = ($('arenaSetup').hidden ? data.opponent : picked) || 'Opponent';
-  const o = data.opponents.find(o => o.name === name);
+  // During a match the one playing (the server gives its id), before it the one picked.
+  const o = data.opponents.find(o => o.id === ($('arenaSetup').hidden ? data.opponent : chosen.id));
+  const rating = stardust ? 3250 : o?.rating;
   $(id).innerHTML = (stardust ? '<img class="pfp" src="/avatar.png" alt="">' : badge(o))
-    + '<div class="id"><span class="who"></span><small class="elo"></small></div>';
-  $(id).querySelector('.who').textContent = stardust ? 'Stardust' : name;
-  $(id).querySelector('.elo').textContent = elo(stardust ? 3250 : o?.rating);
+    + '<div class="id"><span class="who"><span></span> <small></small></span></div>';
+  $(id).querySelector('.who span').textContent = stardust ? 'Stardust' : o?.name ?? 'Opponent';
+  $(id).querySelector('.who small').textContent = rating ? `(${rating})` : '';
   const score = document.createElement('span');
   score.className = 'clock';
   score.textContent = points;

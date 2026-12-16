@@ -497,7 +497,7 @@ pub fn find_opponents(extra: &[String]) -> Vec<Opponent> {
         let at = list.iter().position(|o| o.id == "stockfish").map_or(0, |i| i + 1);
         list.insert(at, Opponent {
             id: "stockfish-3190".into(),
-            name: "Stockfish Limited".into(),
+            name: "Stockfish".into(),
             note: "Stockfish 19 limited to 3190 on its own Elo scale, the level Stardust beat by +134".into(),
             rating: Some(3190),
             spec: Some(Spec {
@@ -589,7 +589,7 @@ impl Arena {
             }
             *l = Live {
                 running: true,
-                opponent: opponent.name.clone(),
+                opponent: opponent.id.clone(),
                 ms,
                 total: games,
                 start: START_FEN.into(),
