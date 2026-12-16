@@ -123,7 +123,7 @@ Playing strength is the only measure that counts.
 | 1024 network vs Stockfish `UCI_Elo=3190`, 60+0.6 | **+134 ± 59** (60 games); −86 ± 49 at 200 ms |
 | vs full-strength Stockfish, 60+0.6 | 0 / 3 / 7 (10 games) |
 | Move pruner rounds 6 and 7 (mode 5, model on top of the rules) vs no model, 60+0.6 | −46 ± 66, −93 ± 68. Depth 13: 0.78× nodes, 0.95× time, but the depth-16 move in 30 of 40 vs 34 without; one ply less: 32 at 0.61× time |
-| Nova round 1 (920M Leela positions, 8.5 h on a T4, warm start from the 1024's first layer) vs Stardust 1.0, 60+0.6 | **+9 =23 −4** in 36 games (about +48); held-out loss 0.00353. Nova evaluation is about 1.4× slower (295 vs 213 ns) |
+| Nova round 1 (920M Leela positions, 8.5 h on a T4, warm start from the 1024's first layer) vs Stardust 1.0, 60+0.6 | **+24 =34 −16** in 74 games (about +38); held-out loss 0.00353; converted at score scale 550 (edge of the sweep), learning rate 0.0005. Nova evaluation is about 1.4× slower (295 vs 213 ns) |
 
 **The lessons:** learning from game results (nudged settings played against their opposites) worked. Predicting individual pruning decisions, or each move's depth, did not: the per-move signal is too noisy and deepening blew up the tree. The node-level search-worthiness model did no better than random cuts (PAPER.md §6.3). The current bet is the move pruner: a per-move explore-or-prune network on the position after the move, labelled by depth-16 searches of every legal move, alongside a stronger network from more data. Stardust gains relative to its opponents as time grows, so long games are the measure.
 
