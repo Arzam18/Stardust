@@ -66,3 +66,42 @@ fn respects_node_limit() {
     let r = s.search(&Board::startpos(), &[], limits, |_| {});
     assert!(r.nodes <= 5001 && !r.best.is_none());
 }
+
+/// Searches with `lines` MultiPV lines and returns the last depth's lines, and the result.
+fn multipv(fen: &str, lines: usize, depth: i32) -> (Board, Vec<Report>, Report) {
+    let board = Board::from_fen(fen).unwrap();
+    let mut s = Searcher::new(8, Evaluator::Classic);
+    s.multipv = lines;
+    let mut seen = Vec::new();
+    let limits = Limits { depth: Some(depth), ..Default::default() };
+    let r = s.search(&board, &[], limits, |r| seen.push(r.clone()));
+    seen.retain(|l| l.depth == depth);
+    (board, seen, r)
+}
+
+#[test]
+fn multipv_reports_ranked_distinct_lines() {
+    let (_, lines, r) = multipv("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 3, 6);
+    assert_eq!(lines.iter().map(|l| l.multipv).collect::<Vec<_>>(), [1, 2, 3]);
+    let firsts: Vec<_> = lines.iter().map(|l| l.pv[0]).collect();
+    assert!(firsts[0] != firsts[1] && firsts[1] != firsts[2] && firsts[0] != firsts[2]);
+    assert!(lines.iter().all(|l| l.best == l.pv[0]));
+    assert!(lines.windows(2).all(|w| w[0].score >= w[1].score));
+    assert_eq!((r.best, r.score), (lines[0].best, lines[0].score));
+}
+
+#[test]
+fn multipv_second_line_leaves_out_the_best_move() {
+    // Only Nxd5 wins the queen: the second line must be something else, and worse.
+    let (b, lines, r) = multipv("4k3/8/8/3q4/8/4N3/8/4K3 w - - 0 1", 2, 6);
+    let take = b.parse_uci("e3d5").unwrap();
+    assert_eq!((r.best, lines.len()), (take, 2));
+    assert!(lines[1].best != take && lines[1].score < lines[0].score - 500);
+}
+
+#[test]
+fn multipv_stops_at_the_number_of_legal_moves() {
+    // The king has three moves; asking for ten lines gives three.
+    let (_, lines, _) = multipv("7k/8/8/8/8/8/8/K7 w - - 0 1", 10, 4);
+    assert_eq!(lines.iter().map(|l| l.multipv).collect::<Vec<_>>(), [1, 2, 3]);
+}
