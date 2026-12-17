@@ -243,7 +243,7 @@ impl Network {
             return Err("network file has the wrong length".into());
         }
         let hidden = u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize;
-        if hidden == 0 || hidden > NOVA_MAX || hidden % 16 != 0 {
+        if hidden == 0 || hidden > NOVA_MAX || !hidden.is_multiple_of(16) {
             return Err("unsupported hidden size".into());
         }
         let kings: [u8; 32] = data[12..44].try_into().unwrap();

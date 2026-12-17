@@ -35,6 +35,10 @@ pub struct Limits {
     /// No new iteration starts after `soft`; the search aborts at `hard`.
     pub soft: Option<Duration>,
     pub hard: Option<Duration>,
+    /// Root moves to search (UCI `go searchmoves`); empty means all of them.
+    pub searchmoves: Vec<Move>,
+    /// Stop once a mate in this many moves or fewer is found (UCI `go mate`).
+    pub mate: Option<i32>,
 }
 
 impl Limits {
@@ -348,8 +352,12 @@ impl Searcher {
             self.worth_counts.fill(WorthCounts::default());
         }
         self.tt.new_search();
-        // In a timed search with tablebases, the tables pick the move outright.
-        if limits.hard.is_some() && !self.ponder.load(Ordering::Relaxed) {
+        // In a timed search with tablebases, the tables pick the move outright,
+        // unless the root moves are restricted.
+        if limits.hard.is_some()
+            && limits.searchmoves.is_empty()
+            && !self.ponder.load(Ordering::Relaxed)
+        {
             if let Some((m, wdl, _)) = crate::syzygy::probe_root(board) {
                 use crate::syzygy::Wdl;
                 let score = match wdl {
@@ -378,12 +386,16 @@ impl Searcher {
                 h.worth_prune_depth = self.worth_prune_depth;
                 h.pruning = self.pruning;
                 h.stop = done.clone();
-                let depth = limits.depth;
+                let helper_limits = Limits {
+                    depth: limits.depth,
+                    searchmoves: limits.searchmoves.clone(),
+                    ..Default::default()
+                };
                 scope.spawn(move || {
                     if h.worth.is_some() {
                         h.worth_counts.fill(WorthCounts::default());
                     }
-                    h.run(board, history, Limits { depth, ..Default::default() }, |_| {})
+                    h.run(board, history, helper_limits, |_| {})
                 });
             }
             let report = self.run(board, history, limits, info);
@@ -414,7 +426,7 @@ impl Searcher {
     ) -> Report {
         self.prepare(board, history, limits);
         let mut report = Report::default();
-        let Some(&first) = board.legal_moves().first() else { return report };
+        let Some(&first) = self.root_moves(board).first() else { return report };
         report.best = first;
         let max_depth = self.limits.depth.unwrap_or(100).clamp(1, 100);
         let (mut stable, mut best_before, mut last_score) = (0usize, Move::NONE, 0);
@@ -457,8 +469,25 @@ impl Searcher {
             if is_mate(score) && MATE - score.abs() <= depth / 2 && self.limits.depth.is_none() {
                 break;
             }
+            let wanted = self.limits.mate;
+            if wanted.is_some_and(|n| mate_in(report.score).is_some_and(|m| (1..=n).contains(&m))) {
+                break;
+            }
         }
         report
+    }
+
+    /// The legal moves of `board`, keeping only `searchmoves` when that is set.
+    fn root_moves(&self, board: &Board) -> MoveList {
+        let moves = board.legal_moves();
+        if self.limits.searchmoves.is_empty() {
+            return moves;
+        }
+        let mut kept = MoveList::default();
+        for &m in moves.iter().filter(|m| self.limits.searchmoves.contains(m)) {
+            kept.push(m);
+        }
+        kept
     }
 
     /// The score of a null-window search of `board` around `alpha` to `depth`
@@ -1078,7 +1107,7 @@ impl Searcher {
             depth -= 1;
         }
 
-        let moves = board.legal_moves();
+        let moves = if ply == 0 { self.root_moves(board) } else { board.legal_moves() };
         if moves.is_empty() {
             return if in_check { -MATE + ply as i32 } else { 0 };
         }

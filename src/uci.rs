@@ -4,7 +4,7 @@ use crate::eval::Evaluator;
 use crate::nnue::Network;
 use crate::pruning::Pruning;
 use crate::search::{mate_in, Limits, Report, Searcher, WorthCounts, DEFAULT_MOVE_OVERHEAD_MS};
-use crate::types::Color;
+use crate::types::{Color, Move};
 use std::fmt::Write as _;
 use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,6 +39,37 @@ fn say(line: &str) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{line}");
     let _ = out.flush();
+}
+
+/// The words that can follow `go`; `searchmoves` takes every move up to the next one.
+const GO_WORDS: [&str; 12] = [
+    "searchmoves",
+    "ponder",
+    "wtime",
+    "btime",
+    "winc",
+    "binc",
+    "movestogo",
+    "depth",
+    "nodes",
+    "mate",
+    "movetime",
+    "infinite",
+];
+
+/// The legal moves listed after `searchmoves` in a `go` command. Illegal or
+/// unreadable moves are skipped, so an empty result means "all moves".
+fn search_moves(board: &Board, words: &[&str]) -> Vec<Move> {
+    let Some(start) = words.iter().position(|w| *w == "searchmoves") else { return Vec::new() };
+    let mut moves = Vec::new();
+    for w in words[start + 1..].iter().take_while(|w| !GO_WORDS.contains(w)) {
+        match board.parse_uci(w) {
+            Some(m) if !moves.contains(&m) => moves.push(m),
+            Some(_) => {}
+            None => say(&format!("info string ignoring searchmoves entry {w}")),
+        }
+    }
+    moves
 }
 
 struct Uci {
@@ -241,6 +272,8 @@ impl Uci {
         };
         limits.depth = get("depth").map(|d| d.min(100) as i32);
         limits.nodes = get("nodes");
+        limits.mate = get("mate").filter(|&n| n > 0).map(|n| n.min(500) as i32);
+        limits.searchmoves = search_moves(&self.board, words);
         let infinite = words.contains(&"infinite");
         let ponder = self.ponder.clone();
         ponder.store(words.contains(&"ponder"), Ordering::Relaxed);
@@ -278,5 +311,28 @@ impl Uci {
             };
             say(&format!("bestmove {}{reply}", r.best.uci(board.chess960)));
         }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_searchmoves_up_to_the_next_go_word() {
+        let board = Board::startpos();
+        let words = ["wtime", "1000", "searchmoves", "e2e4", "d2d4", "e2e4", "depth", "5"];
+        let moves = search_moves(&board, &words);
+        let expected: Vec<_> =
+            ["e2e4", "d2d4"].iter().map(|m| board.parse_uci(m).unwrap()).collect();
+        assert_eq!(moves, expected);
+    }
+
+    #[test]
+    fn skips_illegal_searchmoves() {
+        let board = Board::startpos();
+        let moves = search_moves(&board, &["searchmoves", "e2e5", "g1f3"]);
+        assert_eq!(moves, vec![board.parse_uci("g1f3").unwrap()]);
+        assert!(search_moves(&board, &["depth", "3"]).is_empty());
     }
 }
