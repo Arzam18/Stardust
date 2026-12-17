@@ -1,0 +1,94 @@
+name: Build Android ARM64
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-arm64:
+    name: Build Stardust for Android ARM64 (NEON)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android NDK
+        shell: bash
+        run: |
+          sdkmanager --install "ndk;27.2.12479018"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.android/sdk}}"
+          echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Set up Rust 1.95
+        shell: bash
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup default 1.95.0
+          rustup target add aarch64-linux-android
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Check embedded engine networks
+        shell: bash
+        run: |
+          for asset in \
+            nets/stardust.nnue \
+            nets/stardust.prune \
+            nets/starwanderer.worth; do
+            if [ ! -s "$asset" ]; then
+              echo "::error::Required embedded asset is missing: $asset"
+              exit 1
+            fi
+          done
+
+      - name: Build both UCI engines
+        run: cargo ndk --target arm64-v8a --platform 24 build --release --locked --bins
+
+      - name: Verify Android ARM64 binaries
+        shell: bash
+        run: |
+          READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          for engine in stardust starwanderer; do
+            binary="target/aarch64-linux-android/release/$engine"
+            test -x "$binary"
+            "$READELF" -h "$binary" | grep -q 'Machine:.*AArch64'
+          done
+
+      - name: Package binaries
+        shell: bash
+        run: |
+          mkdir -p out
+          cp target/aarch64-linux-android/release/stardust out/stardust-arm64-android
+          cp target/aarch64-linux-android/release/starwanderer out/starwanderer-arm64-android
+          chmod +x out/stardust-arm64-android out/starwanderer-arm64-android
+          cd out
+          sha256sum stardust-arm64-android starwanderer-arm64-android > SHA256SUMS
+          tar -czf Stardust-android-arm64.tar.gz \
+            stardust-arm64-android \
+            starwanderer-arm64-android \
+            SHA256SUMS
+
+      - name: Upload Android ARM64 builds
+        uses: actions/upload-artifact@v6
+        with:
+          name: Stardust-Android-ARM64-NEON
+          path: |
+            out/Stardust-android-arm64.tar.gz
+            out/stardust-arm64-android
+            out/starwanderer-arm64-android
+            out/SHA256SUMS
+          if-no-files-found: error
