@@ -68,6 +68,8 @@ pub struct Report {
     pub time: Duration,
     pub pv: Vec<Move>,
     pub hashfull: usize,
+    /// Which line this is in a MultiPV search, from 1 (best first).
+    pub multipv: usize,
 }
 
 /// Entries in each thread's evaluation cache (a power of two).
@@ -160,6 +162,11 @@ pub struct Searcher {
     /// Set while a dead node at this ply is searched shallower first (mode 4).
     worth_verify: [bool; MAX_PLY + 2],
     worth_counts: [WorthCounts; WORTH_BUCKETS],
+    /// How many best lines to search and report (UCI `MultiPV`). Helper
+    /// threads keep 1: they only fill the shared table.
+    pub multipv: usize,
+    /// Root moves left out of the current MultiPV line: the earlier lines' moves.
+    root_skip: Vec<Move>,
     pub stop: Arc<AtomicBool>,
     /// Set while thinking on the opponent's time: time limits wait until it clears.
     pub ponder: Arc<AtomicBool>,
@@ -270,6 +277,8 @@ impl Searcher {
             worth_cache: vec![(0, 0.0); WORTH_CACHE],
             worth_owner: usize::MAX,
             cache_owner: usize::MAX,
+            multipv: 1,
+            root_skip: Vec::new(),
             stop: Arc::new(AtomicBool::new(false)),
             ponder: Arc::new(AtomicBool::new(false)),
             pondering: false,
@@ -367,7 +376,14 @@ impl Searcher {
                     Wdl::BlessedLoss => -1,
                     Wdl::Loss => -TB_WIN + 1,
                 };
-                let report = Report { best: m, score, depth: 1, pv: vec![m], ..Default::default() };
+                let report = Report {
+                    best: m,
+                    score,
+                    depth: 1,
+                    pv: vec![m],
+                    multipv: 1,
+                    ..Default::default()
+                };
                 info(&report);
                 return report;
             }
@@ -425,14 +441,20 @@ impl Searcher {
         mut info: impl FnMut(&Report),
     ) -> Report {
         self.prepare(board, history, limits);
-        let mut report = Report::default();
-        let Some(&first) = self.root_moves(board).first() else { return report };
+        let mut report = Report { multipv: 1, ..Default::default() };
+        // The root moves allowed by `searchmoves`; MultiPV lines come from these only.
+        let legal = self.root_moves(board);
+        let Some(&first) = legal.first() else { return report };
         report.best = first;
         let max_depth = self.limits.depth.unwrap_or(100).clamp(1, 100);
         let (mut stable, mut best_before, mut last_score) = (0usize, Move::NONE, 0);
+        // MultiPV: each line's last score, for its aspiration window.
+        let lines = self.multipv.clamp(1, legal.len());
+        let mut line_scores = vec![0; lines];
         for depth in 1..=max_depth {
             self.root_depth = depth;
-            let score = self.aspiration(board, depth, report.score);
+            self.root_skip.clear();
+            let mut score = self.aspiration(board, depth, report.score);
             // A partial iteration is still usable: it starts with the old best move.
             if let Some(&best) = self.pv[0].first() {
                 report.best = best;
@@ -449,7 +471,36 @@ impl Searcher {
             if self.aborted {
                 break;
             }
-            info(&report);
+            if lines > 1 {
+                // The next lines leave out the moves of the lines before them.
+                let mut found = vec![(score, report.pv.clone())];
+                for &prev in &line_scores[1..] {
+                    let Some(&m) = found.last().and_then(|line| line.1.first()) else { break };
+                    self.root_skip.push(m);
+                    let s = self.aspiration(board, depth, prev);
+                    if self.aborted || self.pv[0].is_empty() {
+                        break;
+                    }
+                    found.push((s, self.pv[0].clone()));
+                }
+                self.root_skip.clear();
+                // A later line can come out higher; best first, as GUIs expect.
+                found.sort_by_key(|line| std::cmp::Reverse(line.0));
+                (score, report.pv) = found[0].clone();
+                (report.score, report.best) = (score, report.pv[0]);
+                report.nodes = self.nodes;
+                report.time = self.start.elapsed();
+                for (k, (s, pv)) in found.into_iter().enumerate() {
+                    line_scores[k] = s;
+                    let best = pv[0];
+                    info(&Report { best, score: s, pv, multipv: k + 1, ..report.clone() });
+                }
+                if self.aborted {
+                    break;
+                }
+            } else {
+                info(&report);
+            }
             // With a clock, spend less when the best move keeps its place and
             // more when it changes or the score drops.
             let (clock, soft) = (self.limits.soft != self.limits.hard, self.limits.soft);
@@ -1120,7 +1171,7 @@ impl Searcher {
         let mut index = 0;
 
         while let Some(m) = picker.next() {
-            if m == excluded {
+            if m == excluded || (ply == 0 && self.root_skip.contains(&m)) {
                 continue;
             }
             let quiet = m.is_quiet();
@@ -1300,6 +1351,11 @@ impl Searcher {
         // Only the excluded move was legal.
         if !excluded.is_none() {
             return if best == -INF { original_alpha } else { best };
+        }
+        // A later MultiPV line searched only some of the root moves: its result is
+        // not the position's, so it updates neither the table nor the corrections.
+        if ply == 0 && !self.root_skip.is_empty() {
+            return best;
         }
         let bound = if best >= beta {
             Bound::Lower

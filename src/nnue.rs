@@ -579,7 +579,7 @@ fn pair_products(lo: &[i16], hi: &[i16], out: &mut [u8]) {
     // multiple of 16 (hidden sizes are multiples of 32), and every access stays within it.
     unsafe {
         use std::arch::aarch64::*;
-        debug_assert!(lo.len() == hi.len() && out.len() == lo.len() && lo.len() % 16 == 0);
+        debug_assert!(lo.len() == hi.len() && out.len() == lo.len() && lo.len().is_multiple_of(16));
         let (zero, top) = (vdupq_n_s16(0), vdupq_n_s16(QA as i16));
         for j in (0..lo.len()).step_by(16) {
             let f = |p: *const i16| {

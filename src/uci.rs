@@ -19,11 +19,13 @@ pub fn score_string(score: i32) -> String {
     }
 }
 
-fn info_line(r: &Report, chess960: bool) -> String {
+/// One search report as a UCI info line; `multipv` adds the line's rank.
+fn info_line(r: &Report, chess960: bool, multipv: bool) -> String {
     let ms = r.time.as_millis().max(1) as u64;
     let pv: Vec<String> = r.pv.iter().map(|m| m.uci(chess960)).collect();
+    let rank = if multipv { format!(" multipv {}", r.multipv) } else { String::new() };
     format!(
-        "info depth {} seldepth {} score {} nodes {} nps {} hashfull {} time {ms} pv {}",
+        "info depth {} seldepth {}{rank} score {} nodes {} nps {} hashfull {} time {ms} pv {}",
         r.depth,
         r.seldepth,
         score_string(r.score),
@@ -105,6 +107,7 @@ pub fn run() {
                 say("id author farilyaz");
                 say("option name Hash type spin default 256 min 1 max 65536");
                 say("option name Threads type spin default 1 min 1 max 256");
+                say("option name MultiPV type spin default 1 min 1 max 256");
                 say("option name Move Overhead type spin default 30 min 0 max 5000");
                 say("option name Ponder type check default false");
                 say("option name UCI_Chess960 type check default false");
@@ -167,6 +170,10 @@ impl Uci {
                 .parse()
                 .map_err(|_| "bad thread count".to_string())
                 .map(|n: usize| s.set_threads(n.clamp(1, 256))),
+            "multipv" => value
+                .parse::<usize>()
+                .map(|n| s.multipv = n.clamp(1, 256))
+                .map_err(|_| format!("MultiPV takes a number, not {value}")),
             "move overhead" => match value.parse::<u64>() {
                 Ok(ms) => {
                     self.move_overhead = ms.min(5000);
@@ -282,7 +289,10 @@ impl Uci {
         stop.store(false, Ordering::Relaxed);
         self.worker = Some(std::thread::spawn(move || {
             let mut s = searcher.lock().unwrap();
-            let r = s.search(&board, &keys, limits, |r| say(&info_line(r, board.chess960)));
+            let multipv = s.multipv > 1;
+            let r = s.search(&board, &keys, limits, |r| {
+                say(&info_line(r, board.chess960, multipv));
+            });
             // A finished search waits for stop, or for ponderhit when pondering.
             while (infinite || ponder.load(Ordering::Relaxed)) && !stop.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(2));
